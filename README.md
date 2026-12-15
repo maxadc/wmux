@@ -32,6 +32,29 @@ wmux is a desktop app where your AI agents work side by side, each in its own pa
 - **Native on Windows and macOS. MIT.** ConPTY-native on Windows 10 and 11 with no WSL, and native on Apple Silicon Macs. Claude Code, Codex, Gemini, agy (Antigravity) and any other CLI agent run side by side in real PTYs.
 - **No agent launches another behind your back.** When an agent asks wmux to start another agent with permissions bypassed, wmux asks you first. A request nobody answers is declined after 30 seconds, unless you turn on auto-approve.
 
+## Differences from upstream (openwong2kim/wmux)
+
+This fork adds:
+
+- **LAN-HTTPS remote pairing that works in the desktop.** The main process
+  trusts an extra CA bundle (`~/.wmux/tls-ca.pem`) for remote fetches, so a
+  self-signed or private-CA remote pairs over direct LAN HTTPS (Electron's
+  fetch ignores the OS store and `NODE_EXTRA_CA_CERTS`,
+  [electron#41590](https://github.com/electron/electron/issues/41590)). See
+  [docs/how-to/remote-lan-tls.md](docs/how-to/remote-lan-tls.md) and
+  `scripts/remote-add.ps1` for re-pairing without the UI.
+- **Remote file tree follows the active terminal.** On a paired computer the
+  file tree lists the remote pane's own working directory and follows `cd`,
+  like it does locally.
+- **A + button in the pane header** (first in the action cluster): a new tab
+  on the current pane, right of the current one, inheriting its cwd — on a
+  paired computer's workspace the tab is a session minted on that computer.
+- **Closing a tab no longer asks.** The tab's × and the close-tab shortcut
+  close straight away; the confirm dialog is gone.
+- **`npm run build:all`** — one command compiles every artifact for the
+  current system, missing toolchains reported as skipped.
+- **cmd prompt cwd fallback** for shells without an OSC 7 hook.
+
 ## Install
 
 **Windows** — a package manager skips the SmartScreen prompt:
