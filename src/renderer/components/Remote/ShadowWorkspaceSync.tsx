@@ -53,9 +53,19 @@ export default function ShadowWorkspaceSync() {
       }
       if (state.activeWorkspaceId !== prev.activeWorkspaceId || state.workspaces !== prev.workspaces) {
         const active = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
-        // A local split inside a shadow leaves an empty leaf: fold it right away.
+        // An empty leaf inside a shadow gets folded — but on a microtask, not
+        // here: a shadow split mints the new pane's session first and fills the
+        // leaf in the same tick as splitPane (splitPaneShadowAware), and this
+        // listener runs inside splitPane's own set(). A synchronous check would
+        // fold the leaf before the fill lands; the deferred re-read sees the
+        // filled tree and leaves it alone.
         const b = active ? parseShadowWorkspaceId(active.id) : null;
-        if (b && active && hasEmptyLeaf(active.rootPane)) useStore.getState().reconcileShadowWorkspaces(b.hostId);
+        if (b && active && hasEmptyLeaf(active.rootPane)) queueMicrotask(() => {
+          const st = useStore.getState();
+          const target = st.workspaces.find((w) => w.id === st.activeWorkspaceId);
+          const binding = target ? parseShadowWorkspaceId(target.id) : null;
+          if (binding && target && hasEmptyLeaf(target.rootPane)) st.reconcileShadowWorkspaces(binding.hostId);
+        });
       }
       if (state.activeWorkspaceId !== prev.activeWorkspaceId) {
         const b = parseShadowWorkspaceId(state.activeWorkspaceId);

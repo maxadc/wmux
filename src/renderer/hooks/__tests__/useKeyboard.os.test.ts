@@ -221,16 +221,19 @@ describe('createPrefixActions — registry shape', () => {
 });
 
 describe('createPrefixActions — split / pane actions', () => {
+  // The split goes through splitPaneShadowAware: an ordinary workspace is the
+  // plain split, with the caller's workspaceId passed through (undefined here —
+  // the prefix actions split the ACTIVE workspace, the store resolves it).
   it('splitHorizontal calls store.splitPane with active pane id + "horizontal"', () => {
     const { deps, state } = makeMockDeps();
     createPrefixActions(deps).splitHorizontal();
-    expect(state.splitPane).toHaveBeenCalledWith('p1', 'horizontal');
+    expect(state.splitPane).toHaveBeenCalledWith('p1', 'horizontal', undefined);
   });
 
   it('splitVertical calls store.splitPane with "vertical"', () => {
     const { deps, state } = makeMockDeps();
     createPrefixActions(deps).splitVertical();
-    expect(state.splitPane).toHaveBeenCalledWith('p1', 'vertical');
+    expect(state.splitPane).toHaveBeenCalledWith('p1', 'vertical', undefined);
   });
 
   it('closePane disposes every PTY in the active leaf before calling closePane', () => {

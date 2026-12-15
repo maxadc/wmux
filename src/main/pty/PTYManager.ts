@@ -174,7 +174,13 @@ export class PTYManager {
         // PROMPT env var has different semantics on Unix shells.
         if (!isWindows) break;
         // $E = ESC, $P = current drive and path, $G = >
-        env['PROMPT'] = '$E]7;file://$COMPUTERNAME/$P$E\\$P$G';
+        // The hostname is expanded HERE, in Node, not by cmd: cmd's prompt
+        // renderer eats `$COMPUTERNAME` (the `$C` token is "(" — it rendered
+        // "(OMPUTERNAME") and expands no `%VAR%` inside PROMPT at all, so
+        // either shell-side form left the OSC 7 host broken. Node computes the
+        // same name machineHostnames() accepts, so the payload always parses.
+        const host = process.env.COMPUTERNAME || os.hostname();
+        env['PROMPT'] = `$E]7;file://${host}/$P$E\\$P$G`;
         env[ENV_KEYS.SHELL_HOOK_ACTIVE] = '1';
         break;
       }

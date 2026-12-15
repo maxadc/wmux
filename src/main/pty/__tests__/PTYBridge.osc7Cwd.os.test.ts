@@ -79,4 +79,10 @@ describe('PTYBridge OSC 7 cwd', () => {
     feed('\x1b]7;file://ubuntu-dev///server/share\x07');
     expect(sentCwds()).toEqual(['/home/me']);
   });
+
+  it('takes a cmd `$P` backslash drive path (ST terminator)', () => {
+    const { feed, sentCwds } = makeBridge('C:\\Windows\\System32\\cmd.exe', 'win32');
+    feed('\x1b]7;file://localhost/E:\\myCode\\github\\wmux\x1b\\');
+    expect(sentCwds()).toEqual(['E:\\myCode\\github\\wmux']);
+  });
 });

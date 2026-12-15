@@ -1,0 +1,1 @@
+node scripts/build-all.mjs --package

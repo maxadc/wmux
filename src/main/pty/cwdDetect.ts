@@ -11,7 +11,11 @@
 import os from 'node:os';
 import { isPlausibleCwd, isUncOrDevicePath } from '../../shared/cwdShape';
 
-const PROMPT_CWD_RE = /(?:PS\s+([A-Za-z]:\\[^>]*?)>)|(?:\w+@[\w.-]+:([^$]+?)\$)/g;
+// Prompt shapes scraped when a shell has no OSC 7 hook: PowerShell
+// ("PS C:\path>"), POSIX bash/zsh ("user@host:/path$" or "#"), and cmd
+// ("C:\path>"). The cmd form is the fallback for a user-overridden PROMPT;
+// OSC 7 is the primary channel for it (see PTYManager's cmd injection).
+const PROMPT_CWD_RE = /(?:PS\s+([A-Za-z]:\\[^>]*?)>)|(?:\w+@[\w.-]+:([^$#]+?)[$#])|(?:([A-Za-z]:\\[^>\r\n]*?)>)/g;
 
 /**
  * Normalize an OSC 7 payload (`file://<host>/<path>`) into a native path.
@@ -44,8 +48,9 @@ export function parseOsc7Cwd(data: string, localHosts: readonly string[] | null 
   } catch {
     // Malformed percent-encoding — keep the raw (still better than dropping it).
   }
-  // Windows drive path by shape: "/C:/Users/me" → "C:\Users\me".
-  if (/^\/[A-Za-z]:\//.test(p)) {
+  // Windows drive path by shape: "/C:/Users/me" → "C:\Users\me", and the
+  // cmd hook's `$P` shape ("/C:\Users\me", backslashes) → the same native path.
+  if (/^\/[A-Za-z]:[\\/]/.test(p)) {
     return p.slice(1).replace(/\//g, '\\');
   }
   // Windows UNC path: "/" (host separator) + "//server/share" → "\\server\share".
@@ -105,7 +110,7 @@ export function detectPromptCwd(
     if (m.index === PROMPT_CWD_RE.lastIndex) PROMPT_CWD_RE.lastIndex++;
   }
   if (!last) return null;
-  const cwd = (last[1] || last[2] || '').trim();
+  const cwd = (last[1] || last[2] || last[3] || '').trim();
   if (!cwd) return null;
   // 오탐 방어(2026-07-20): 화면에 출력된 "PS C:\…>" 같은 텍스트를 프롬프트로
   // 오인해 POSIX 페인의 cwd를 Windows 경로로 덮어쓰던 사고 — 플랫폼에서

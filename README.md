@@ -185,6 +185,12 @@ npm start          # dev mode
 npm run make       # build installer
 ```
 
+`npm run build:all` is the one-command compile for this system: the terminal
+core, the native hook bridge, the daemon and its web pages, the MCP server, the
+CLI and the computer-use helper, with one summary at the end (`--make` also
+builds the installer; `--help` lists the options). A step whose toolchain is
+missing — Rust, .NET — is reported as skipped with the reason, not failed.
+
 Requires Node 18+ and Python 3.x, plus a native toolchain: VS Build Tools (C++ workload) on Windows — `WMUX_FROM_SOURCE=1 irm …/install.ps1 | iex` auto-installs them — or the Xcode Command Line Tools on macOS (`xcode-select --install`).
 
 The MCP server's browser tools need Node.js 20 or later. An agent that runs the MCP server with an older Node keeps its other wmux tools, and the browser tools answer with an error that names the Node version they need.

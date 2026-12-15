@@ -13,6 +13,7 @@
     "start": "node scripts/dev-build.mjs && electron-forge start",
     "start:full": "npm run build:terminal-core && npm run build:daemon && npm run build:mcp && electron-forge start",
     "build:dev": "node scripts/dev-build.mjs",
+    "build:all": "node scripts/build-all.mjs",
     "package": "npm run build:terminal-core -- --profile release --reuse-staged && npm run build:daemon && npm run build:mcp && npm run build:cli && electron-forge package",
     "make": "npm run build:terminal-core -- --profile release --reuse-staged && npm run build:daemon && npm run build:mcp && npm run build:cli && electron-forge make",
     "lint": "eslint --ext .ts,.tsx .",

@@ -85,6 +85,12 @@ describe('parseOsc7Cwd', () => {
     expect(parseOsc7Cwd('file://DESKTOP-AB12/D:/wmux/src', HOSTS)).toBe('D:\\wmux\\src');
   });
 
+  it('parses the cmd hook shape (raw `$P` backslash path)', () => {
+    // The cmd PROMPT injection renders `$P` with backslashes; the drive
+    // separator must survive as-is, not be rewritten to forward slashes.
+    expect(parseOsc7Cwd('file://DESKTOP/E:\\myCode\\github\\wmux', HOSTS)).toBe('E:\\myCode\\github\\wmux');
+  });
+
   it('parses the v8 Git Bash hook shape (lowercase drive from /c/... rewrite, byte-encoded)', () => {
     // Git Bash rewrites /c/Users/me → /c:/Users/me, then byte-encodes: %3A.
     expect(parseOsc7Cwd('file://DESKTOP-AB12/c%3A/Users/me/proj', HOSTS)).toBe('c:\\Users\\me\\proj');
@@ -140,6 +146,14 @@ describe('detectPromptCwd', () => {
 
   it('reads a bash-style prompt cwd', () => {
     expect(detectPromptCwd('me@host:/home/me/work$')).toBe('/home/me/work');
+  });
+
+  it('reads a cmd prompt cwd (drive path before >)', () => {
+    expect(detectPromptCwd('E:\\myCode\\github\\wmux>', 'win32')).toBe('E:\\myCode\\github\\wmux');
+  });
+
+  it('reads a root prompt cwd (# terminator)', () => {
+    expect(detectPromptCwd('root@host:/home/me/work#', 'win32')).toBe('/home/me/work');
   });
 
   it('prefers the last prompt across mixed content', () => {
