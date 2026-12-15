@@ -24,6 +24,8 @@
 import * as crypto from 'crypto';
 import type {
   RemoteErrorReason,
+  RemoteFsEntry,
+  RemoteFsListing,
   RemoteHost,
   RemotePaneSummary,
   RemoteWorkspaceSummary,
@@ -637,6 +639,52 @@ export class RemoteHostClient implements RemotePaneEvents {
       throw new Error('listWorkspaces failed: response body was not JSON');
     }
     return { workspaces: normalizeWorkspaces(body) };
+  }
+
+  /**
+   * One directory of the host's filesystem — the desktop file tree following a
+   * remote pane's cwd. Read-only names (no contents); the daemon answers
+   * 400/403/404 with its own tag, which `failure` maps like every other call.
+   */
+  async readDirectory(dir: string): Promise<RemoteFsListing> {
+    this.assertSecure('readDirectory');
+    const res = await this.fetchImpl(`${this.host.origin}/api/fs/read-directory?dir=${encodeURIComponent(dir)}`, {
+      headers: this.authHeaders(),
+      redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const body = await readErrorBody(res);
+      if (isCredentialRejection(res.status, body)) throw this.rejected('readDirectory');
+      throw new Error(errorMessage(body, `readDirectory failed: HTTP ${res.status}`));
+    }
+    let body: unknown;
+    try {
+      body = await readBoundedJson(res, REMOTE_LIMITS.fsDirBodyBytes);
+    } catch {
+      throw new Error('readDirectory failed: response body was not JSON');
+    }
+    const parsed = body as { path?: unknown; parent?: unknown; entries?: unknown; truncated?: unknown } | null;
+    if (!parsed || !Array.isArray(parsed.entries) || typeof parsed.path !== 'string') {
+      throw new Error('readDirectory failed: unexpected listing shape');
+    }
+    const entries: RemoteFsEntry[] = [];
+    for (const raw of parsed.entries) {
+      const e = raw as { name?: unknown; path?: unknown; isDirectory?: unknown; isSymlink?: unknown };
+      if (typeof e?.name !== 'string' || typeof e?.path !== 'string') continue;
+      entries.push({
+        name: cleanRemoteText(e.name, 1024),
+        path: cleanRemoteText(e.path, 4096),
+        isDirectory: e.isDirectory === true,
+        isSymlink: e.isSymlink === true,
+      });
+    }
+    return {
+      path: parsed.path,
+      parent: typeof parsed.parent === 'string' ? parsed.parent : null,
+      entries,
+      truncated: parsed.truncated === true,
+    };
   }
 
   attach(sessionId: string): string {

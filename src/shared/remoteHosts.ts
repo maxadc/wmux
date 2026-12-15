@@ -52,6 +52,20 @@ export function sshNeedsPerson(state: SshTunnelState | undefined): boolean {
 /** Renderer-safe projection — structurally cannot leak the token. */
 export type RemoteHostPublic = Omit<RemoteHost, 'token'>;
 
+/** One entry of a remote directory listing (/api/fs/read-directory). */
+export interface RemoteFsEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  isSymlink: boolean;
+}
+export interface RemoteFsListing {
+  path: string;
+  parent: string | null;
+  entries: RemoteFsEntry[];
+  truncated: boolean;
+}
+
 /** One workspace on a remote host (daemon-derived, live-pane-backed). */
 export interface RemoteWorkspaceSummary {
   id: string;            // remote WMUX_WORKSPACE_ID (uuid)

@@ -112,12 +112,18 @@ const NO_MOVE_REFUSALS: readonly [MoveRefusal | null, MoveRefusal | null, MoveRe
 /** The move-to-pane submenu's rows while it is closed (a stable reference for useShallow). */
 const NO_MOVE_TO_PANE_ROWS: ReadonlyArray<string | null> = [];
 
-/** Pane menu entries a shadow workspace leaves out: its layout belongs to the
- *  host, so no split, no new pane and (by the `snap-` prefix) no layout snap. */
+/** Pane menu entries a shadow workspace leaves out. Split is NOT one of them
+ *  any more: split-right/split-down route through splitPaneShadowAware, which
+ *  mints a session on the host for the new pane, so a shadow splits exactly
+ *  like a local workspace. What stays out: the move-tab entries (#3547) and the
+ *  `snap-` layouts reshape the local tree, which belongs to the host; and the
+ *  agent verbs act on this computer's workspaces. */
 // 'mute-notifications': a shadow pane's notifications come from the remote
 // host's own path, which never reads this pane's mute flag.
-// The move-tab entries (#3547) reshape the layout too, so they go with split.
-const HIDDEN_ON_SHADOW: ReadonlySet<string> = new Set(['split-right', 'split-down', 'move-tab-right', 'move-tab-down', MOVE_TAB_TO_PANE_KEY, 'new-remote', 'split-right-remote', 'split-down-remote', 'mute-notifications', 'share-remote-pane', PANE_CONTINUE_IN_AGENT_KEY, 'worker-fence', 'hand-to-bot']);
+// 'new-remote' + the split-remote pair: a shadow's host is the window itself —
+// split-right already mints on it without a host picker, and the modal's picker
+// would only re-ask what the window already answers.
+const HIDDEN_ON_SHADOW: ReadonlySet<string> = new Set(['move-tab-right', 'move-tab-down', MOVE_TAB_TO_PANE_KEY, 'new-remote', 'split-right-remote', 'split-down-remote', 'mute-notifications', 'share-remote-pane', PANE_CONTINUE_IN_AGENT_KEY, 'worker-fence', 'hand-to-bot']);
 
 /** Rendered width (px) of the COLLAPSED cluster: the ⋮ trigger alone, which
  *  opens the same actions as a vertical menu. Same outer box as the full
@@ -1554,9 +1560,21 @@ export default function SurfaceTabs({
               in the tab strip above, behind the opt-in paneNewTerminalButton
               setting, because a second terminal in one pane breaks the one pane
               = one terminal concept. Ctrl+T stays bound either way. */}
-          {/* A shadow's layout belongs to the host: no split, and a new
-              browser (it opens on this computer) is left to the ⋮ menu. */}
-          {!shadow && (<>
+          {/* Split works on a shadow too: the handlers are split-pane-shadow
+              aware and mint the new pane's session on the host (Pane.tsx). A
+              new browser (it opens on this computer) is left to the ⋮ menu. */}
+          {/* The + the owner asked for, FIRST in the cluster: a new tab on THIS
+              pane, right of the current one, in the current pane's own cwd.
+              Same handler as Ctrl+T — the cluster is the discoverable half. */}
+          <button
+            className={`ui-icon-btn ${FOCUS_RING} w-6 h-6`}
+            onClick={(e) => { e.stopPropagation(); onAddTerminal(); }}
+            title={withShortcut(t('pane.newTerminal'), newTerminalKey)}
+            aria-label={t('pane.newTerminal')}
+            data-pane-action="new-tab"
+          >
+            <span aria-hidden="true" className="font-mono text-[13px] leading-none">+</span>
+          </button>
           <button
             className={`ui-icon-btn ${FOCUS_RING} w-6 h-6`}
             onClick={(e) => { e.stopPropagation(); onSplitHorizontal(); }}
@@ -1575,6 +1593,7 @@ export default function SurfaceTabs({
           >
             <IconSplitDown size={14} />
           </button>
+          {!shadow && (
           <button
             className={`ui-icon-btn ${FOCUS_RING} w-6 h-6`}
             onClick={(e) => { e.stopPropagation(); onAddBrowser(); }}
@@ -1584,7 +1603,7 @@ export default function SurfaceTabs({
           >
             <IconBrowser size={14} />
           </button>
-          </>)}
+          )}
           {/* Stash — take this pane out of the layout, keep the session (#977).
               It sits next to ✕ with the same visual weight while one is fully
               reversible and the other kills an agent, so the tooltip says what

@@ -27,6 +27,7 @@ let container: HTMLDivElement;
 let root: Root;
 let readDir: ReturnType<typeof vi.fn>;
 let watch: ReturnType<typeof vi.fn>;
+let readDirectory: ReturnType<typeof vi.fn>;
 
 const flush = async () => { for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve(); }); };
 const remoteNote = () => container.querySelector('[data-filetree-remote]')?.textContent ?? null;
@@ -34,8 +35,21 @@ const remoteNote = () => container.querySelector('[data-filetree-remote]')?.text
 beforeEach(() => {
   readDir = vi.fn(async () => [{ name: 'README.md', path: '/code/local/README.md', isDirectory: false }]);
   watch = vi.fn();
+  readDirectory = vi.fn(async () => ({
+    ok: true,
+    listing: {
+      path: '/Users/remote/repo',
+      parent: '/Users/remote',
+      entries: [
+        { name: 'src', path: '/Users/remote/repo/src', isDirectory: true, isSymlink: false },
+        { name: 'package.json', path: '/Users/remote/repo/package.json', isDirectory: false, isSymlink: false },
+      ],
+      truncated: false,
+    },
+  }));
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     fs: { readDir, watch, unwatch: vi.fn(), onChanged: vi.fn(() => () => undefined), readFile: vi.fn() },
+    remote: { readDirectory },
   };
   act(() => useStore.setState({
     workspaces: [workspace('a', '/code/local'), workspace(SHADOW, '/Users/remote/repo')],
@@ -77,6 +91,37 @@ describe('FileTreePanel with another computer on screen', () => {
     act(() => root.render(createElement(FileTreePanel, { position: 'right' })));
     await flush();
     expect(remoteNote()).toBe("Files on office-mac aren't shown yet");
+    expect(readDir).not.toHaveBeenCalled();
+    expect(watch).not.toHaveBeenCalled();
+  });
+
+  it('a shadow workspace with a feed cwd: lists that directory through the host bridge', async () => {
+    const shadowWs = {
+      id: SHADOW, name: SHADOW,
+      rootPane: {
+        id: `p-${SHADOW}`, type: 'leaf', activeSurfaceId: 's-remote',
+        surfaces: [{ id: 's-remote', ptyId: 'pty-remote', title: SHADOW, surfaceType: 'remote-terminal', remoteSessionId: 's-remote' }],
+      },
+      activePaneId: `p-${SHADOW}`,
+      metadata: { cwd: '/Users/remote/repo' },
+    } as Workspace;
+    act(() => useStore.setState({
+      activeWorkspaceId: SHADOW,
+      workspaces: [workspace('a', '/code/local'), shadowWs],
+      pcRailFeeds: {
+        h1: {
+          workspaces: [{ id: 'ws-remote', name: 'ws-remote', panes: [{ sessionId: 's-remote', cwd: '/Users/remote/repo' }] }],
+          fetchedAt: 1,
+          failedTicks: 0,
+        },
+      },
+    }));
+    act(() => root.render(createElement(FileTreePanel, { position: 'right' })));
+    await flush();
+    expect(readDirectory).toHaveBeenCalledWith('h1', '/Users/remote/repo');
+    expect(container.textContent).toContain('src');
+    expect(container.textContent).toContain('package.json');
+    expect(remoteNote()).toBeNull();
     expect(readDir).not.toHaveBeenCalled();
     expect(watch).not.toHaveBeenCalled();
   });

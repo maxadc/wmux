@@ -56,6 +56,7 @@ import type {
   PairFailureReason,
   RemoteAttachmentDescriptor,
   RemoteErrorReason,
+  RemoteFsListing,
   RemoteHost,
   RemoteHostPublic,
   RemoteHostStatus,
@@ -853,6 +854,26 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
       }
     }));
 
+  ipcMain.removeHandler(IPC.REMOTE_FS_READ_DIR);
+  ipcMain.handle(IPC.REMOTE_FS_READ_DIR, wrapHandler(IPC.REMOTE_FS_READ_DIR,
+    async (
+      _e: IpcMainInvokeEvent,
+      hostId: unknown,
+      dir: unknown,
+    ): Promise<
+      { ok: true; listing: RemoteFsListing } | { ok: false; error: string; reason?: RemoteErrorReason }
+    > => {
+      const id = assertString(hostId, 'hostId');
+      const safeDir = assertString(dir, 'dir');
+      const client = getOrCreateClient(id);
+      if (!client) return { ok: false, error: 'unknown host' };
+      try {
+        return { ok: true, listing: await client.readDirectory(safeDir) };
+      } catch (err) {
+        return failure(err);
+      }
+    }));
+
   ipcMain.removeHandler(IPC.REMOTE_WORKSPACE_CREATE);
   ipcMain.handle(IPC.REMOTE_WORKSPACE_CREATE, wrapHandler(IPC.REMOTE_WORKSPACE_CREATE,
     async (
@@ -1377,6 +1398,7 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
     ipcMain.removeHandler(IPC.REMOTE_HOSTS_REMOVE);
     ipcMain.removeHandler(IPC.REMOTE_HOSTS_STATUS);
     ipcMain.removeHandler(IPC.REMOTE_WORKSPACES_LIST);
+    ipcMain.removeHandler(IPC.REMOTE_FS_READ_DIR);
     ipcMain.removeHandler(IPC.REMOTE_WORKSPACE_CREATE);
     ipcMain.removeHandler(IPC.REMOTE_SESSION_CLOSE);
     ipcMain.removeHandler(IPC.REMOTE_ATTACHMENTS_LIST);

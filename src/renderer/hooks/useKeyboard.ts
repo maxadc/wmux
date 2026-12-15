@@ -11,6 +11,7 @@ import { isPluginPageShortcut, isPrefixTrigger, resolveShortcut, type ShortcutAc
 import { isPcRailAction, pcRailClaimsKey, pcShortcutTarget } from '../components/PcRail/pcRailModel';
 import { activeShortcutBindings, shortcutPressGuard } from '../utils/shortcutBindings';
 import { createTerminalSurface } from '../utils/createTerminalSurface';
+import { splitPaneShadowAware } from '../utils/splitPaneShadow';
 import { selectHostPickName } from '../stores/shadowWorkspace';
 import { openUrlInBrowserPane } from '../utils/browserPaneActions';
 import { PRIVATE_BROWSER_PARTITION } from '../../shared/privateBrowser';
@@ -23,6 +24,7 @@ import { disposePanePtys } from '../utils/paneTeardown';
 import { mentionKeyClaim } from '../utils/agentMention';
 import { OPEN_MENTION_PICKER_EVENT } from '../utils/agentMentionInsert';
 import { isChatV2Covering } from '../components/ChatV2/coverage';
+import { closeTabNow } from '../components/Pane/CloseTabConfirm';
 import { showWorkspaces } from '../utils/showWorkspaces';
 import { toggleFileTreePanel } from '../components/FileTree/fileTreeToggle';
 import { refuseWorkspaceClose } from '../components/Moa/moaHqGuard';
@@ -263,12 +265,12 @@ export function createPrefixActions(deps: PrefixActionDeps): Record<string, () =
     splitHorizontal: () => {
       const state = store.getState();
       const ws = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
-      if (ws) state.splitPane(ws.activePaneId, 'horizontal');
+      if (ws) void splitPaneShadowAware(store.getState, ws.activePaneId, 'horizontal');
     },
     splitVertical: () => {
       const state = store.getState();
       const ws = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
-      if (ws) state.splitPane(ws.activePaneId, 'vertical');
+      if (ws) void splitPaneShadowAware(store.getState, ws.activePaneId, 'vertical');
     },
     closePane: () => {
       const state = store.getState();
@@ -457,11 +459,11 @@ export function useKeyboard() {
     const builtinActions: Partial<Record<ShortcutActionId, () => void>> = {
       splitHorizontal: () => {
         const ws = activeWorkspace();
-        if (ws) store.getState().splitPane(ws.activePaneId, 'horizontal');
+        if (ws) void splitPaneShadowAware(store.getState, ws.activePaneId, 'horizontal');
       },
       splitVertical: () => {
         const ws = activeWorkspace();
-        if (ws) store.getState().splitPane(ws.activePaneId, 'vertical');
+        if (ws) void splitPaneShadowAware(store.getState, ws.activePaneId, 'vertical');
       },
       newSurface: () => {
         const state = store.getState();
@@ -503,10 +505,9 @@ export function useKeyboard() {
         if (!ws) return;
         const activePane = findLeaf(ws.rootPane, ws.activePaneId);
         if (activePane && activePane.activeSurfaceId) {
-          // The shortcut sits next to everyday keys, so a stray press must not
-          // kill a running session without asking. CloseTabConfirm runs the
-          // same close as the tab-strip X (#1129: remote tabs included).
-          store.getState().requestCloseTab({
+          // No confirm step on tab close (owner decision): the shortcut runs
+          // the same straight close as the tab-strip X, confirm dialog gone.
+          closeTabNow({
             workspaceId: ws.id,
             paneId: activePane.id,
             surfaceId: activePane.activeSurfaceId,

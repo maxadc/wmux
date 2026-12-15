@@ -189,7 +189,7 @@ import type {
   PcRailStreamEvent,
 } from '../shared/pcRail';
 import type { PcRailFeedEvent } from '../main/remote/pcRailWire';
-import type { PairFailureReason, RemoteAttachmentDescriptor, RemoteErrorReason, RemoteHostPublic, RemoteHostStatus, RemoteWorkspaceSummary, SshAddProgress, SshAddResult, SshConfirmResult, SshServiceResult, SshTunnelState } from '../shared/remoteHosts';
+import type { PairFailureReason, RemoteAttachmentDescriptor, RemoteErrorReason, RemoteFsListing, RemoteHostPublic, RemoteHostStatus, RemoteWorkspaceSummary, SshAddProgress, SshAddResult, SshConfirmResult, SshServiceResult, SshTunnelState } from '../shared/remoteHosts';
 import { REMOTE_SSH_IPC } from '../shared/remoteHosts';
 import { SCREEN_READER_IPC } from '../shared/screenReader';
 import { SECURITY_NOTICE_IPC, type SecurityNotice } from '../shared/securityNotice';
@@ -3035,6 +3035,10 @@ document.addEventListener('DOMContentLoaded', () => {
   workspacesList: (hostId: string) =>
     ipcRenderer.invoke(IPC.REMOTE_WORKSPACES_LIST, hostId) as Promise<
       { ok: true; workspaces: RemoteWorkspaceSummary[] } | { ok: false; error: string; reason?: RemoteErrorReason }
+    >,
+  readDirectory: (hostId: string, dir: string) =>
+    ipcRenderer.invoke(IPC.REMOTE_FS_READ_DIR, hostId, dir) as Promise<
+      { ok: true; listing: RemoteFsListing } | { ok: false; error: string; reason?: RemoteErrorReason }
     >,
   workspaceCreate: (hostId: string, workspaceId: string, cwd?: string, name?: string) =>
     ipcRenderer.invoke(IPC.REMOTE_WORKSPACE_CREATE, hostId, workspaceId, cwd, name) as Promise<

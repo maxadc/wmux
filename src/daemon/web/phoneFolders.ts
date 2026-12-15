@@ -16,6 +16,9 @@ const GIT_PROBE_CONCURRENCY = 16;
 
 export interface FolderEntry { name: string; path: string; git: boolean }
 export interface FolderListing { path: string; parent: string | null; entries: FolderEntry[]; truncated: boolean }
+/** One entry of an unrestricted listing: the file tree's own shape, no git probe. */
+export interface DirEntry { name: string; path: string; isDirectory: boolean; isSymlink: boolean }
+export interface DirListing { path: string; parent: string | null; entries: DirEntry[]; truncated: boolean }
 
 const fold = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
 /** `loose` folds case for a path as the phone spelled it; two realpaths are
@@ -129,4 +132,58 @@ export async function listFolders(requested: string | undefined, opts: { hidden?
     entries,
     truncated: !complete || names.length > MAX_FOLDER_ENTRIES,
   };
+}
+
+/** How many entries one unrestricted listing answers before it says truncated. */
+export const MAX_ANYWHERE_ENTRIES = 5000;
+
+/**
+ * Directory entries of ANY absolute path — the desktop file tree following a
+ * remote pane's cwd, which is often outside the daemon user's home (/data,
+ * /srv, another user's tree). Unlike `listFolders` this has no home fence:
+ * the caller already proved device-level trust to reach the daemon at all,
+ * and a directory NAME list is what the tree renders. Symlinks are reported
+ * as symlinks (not followed), dot folders included — the tree shows what the
+ * pane's cwd really holds.
+ */
+export async function listDirectoryAnywhere(requested: string | undefined): Promise<DirListing> {
+  const raw = requested ?? '';
+  if (raw.includes('\0') || !path.isAbsolute(raw)) throw new FolderBrowseError(400, 'invalid-path');
+  let dir;
+  try {
+    if (!(await fs.stat(raw)).isDirectory()) throw new FolderBrowseError(404, 'folder-not-found');
+    dir = await fs.opendir(raw);
+  } catch (error) {
+    throw error instanceof FolderBrowseError ? error : fsFailure(error);
+  }
+  const entries: DirEntry[] = [];
+  let truncated = false;
+  try {
+    for await (const entry of dir) {
+      if (entries.length >= MAX_ANYWHERE_ENTRIES) { truncated = true; break; }
+      let isSymlink = false;
+      let isDirectory = entry.isDirectory();
+      if (entry.isSymbolicLink()) {
+        isSymlink = true;
+        // A symlink's target decides "folder" for the chevron; a dangling one
+        // stays a file the tree can still show.
+        isDirectory = await fs.stat(path.join(raw, entry.name)).then(s => s.isDirectory(), () => false);
+      } else if (!isDirectory && !entry.isFile() && !entry.isSymbolicLink() && !entry.isSocket()
+        && !entry.isFIFO() && !entry.isBlockDevice() && !entry.isCharacterDevice()) {
+        isDirectory = await fs.lstat(path.join(raw, entry.name)).then(s => s.isDirectory(), () => false);
+      }
+      entries.push({
+        name: entry.name,
+        path: path.join(raw, entry.name),
+        isDirectory,
+        isSymlink,
+      });
+    }
+  } catch {
+    truncated = true; // a read that failed partway answers with what it gave
+  } finally {
+    await dir.close().catch(() => { /* already closed by the iterator */ });
+  }
+  entries.sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name));
+  return { path: raw, parent: path.dirname(raw), entries, truncated };
 }

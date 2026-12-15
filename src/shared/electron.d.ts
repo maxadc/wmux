@@ -95,7 +95,7 @@ import type {
   WebTailscaleOpenTarget,
 } from './web';
 import type { BrowserHelpOutcome, BrowserHelpRequestInfo } from './browserHelp';
-import type { PairFailureReason, RemoteAttachmentDescriptor, RemoteErrorReason, RemoteHostPublic, RemoteHostStatus, RemoteWorkspaceSummary, SshAddProgress, SshAddResult, SshConfirmResult, SshServiceResult, SshTunnelState } from './remoteHosts';
+import type { PairFailureReason, RemoteAttachmentDescriptor, RemoteErrorReason, RemoteFsListing, RemoteHostPublic, RemoteHostStatus, RemoteWorkspaceSummary, SshAddProgress, SshAddResult, SshConfirmResult, SshServiceResult, SshTunnelState } from './remoteHosts';
 import type {
   FirstBotRequest,
   FirstBotResult,
@@ -481,6 +481,13 @@ declare global {
         hostsStatus?: (force?: boolean) => Promise<Record<string, RemoteHostStatus>>;
         workspacesList: (hostId: string) => Promise<
           | { ok: true; workspaces: RemoteWorkspaceSummary[] }
+          | { ok: false; error: string; reason?: RemoteErrorReason }
+        >;
+        /** One directory of `hostId`'s filesystem — the file tree following a
+         *  remote pane's cwd. Names only, never contents; resolves
+         *  `{ ok: false }` on any failure, never rejects. */
+        readDirectory: (hostId: string, dir: string) => Promise<
+          | { ok: true; listing: RemoteFsListing }
           | { ok: false; error: string; reason?: RemoteErrorReason }
         >;
         /** Bootstraps the FIRST pane of a NEW workspace on `hostId` (#1001).

@@ -100,8 +100,9 @@ describe('destroyPaneTreeRemoteSessions / destroyWorkspaceRemoteSessions', () =>
 describe('every explicit close path is wired to the teardown', () => {
   const cases: Array<[string, RegExp]> = [
     ['components/Pane/Pane.tsx', /destroySurfaceRemoteSession\(/],
-    // The close-tab shortcut asks first (#1839); the confirm runs the close.
-    ['hooks/useKeyboard.ts', /requestCloseTab\(/],
+    // The close-tab shortcut closes straight away (no confirm step); the
+    // shared helper runs the same close as the tab-strip X.
+    ['hooks/useKeyboard.ts', /closeTabNow\(/],
     ['components/Pane/CloseTabConfirm.tsx', /destroySurfaceRemoteSession\(/],
     ['hooks/useKeyboard.ts', /destroyPaneTreeRemoteSessions\(/],
     ['hooks/useKeyboard.ts', /destroyWorkspaceRemoteSessions\(/],

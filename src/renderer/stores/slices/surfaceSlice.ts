@@ -18,6 +18,13 @@ import { isShadowWorkspaceId } from '../../../shared/pcRail';
 import { normalizeHostPath } from '../../../shared/terminalFileLink';
 import { findRemoteSurface } from '../shadowWorkspace';
 import { activateSurface } from '../../components/Pane/surfaceKinds';
+
+/** New tab right of the current one when asked; the tail otherwise. */
+function insertSurfaceAfter(pane: { surfaces: Surface[] }, surface: Surface, afterSurfaceId?: string): void {
+  const idx = afterSurfaceId ? pane.surfaces.findIndex((s) => s.id === afterSurfaceId) : -1;
+  if (idx >= 0) pane.surfaces.splice(idx + 1, 0, surface);
+  else pane.surfaces.push(surface);
+}
 import { teardownPaneScopedState } from './paneSlice';
 
 export interface SurfaceSlice {
@@ -28,7 +35,7 @@ export interface SurfaceSlice {
    * callers are unchanged. */
   /** `opts.workerFence`: the tab's worker fence switch; absent = the
    *  workspace profile's `fenceAgents`, which the create carried too. */
-  addSurface: (paneId: string, ptyId: string, shell: string, cwd: string, workspaceId?: string, opts?: { workerFence?: boolean }) => void;
+  addSurface: (paneId: string, ptyId: string, shell: string, cwd: string, workspaceId?: string, opts?: { workerFence?: boolean; afterSurfaceId?: string }) => void;
   /** The tab's worker fence switch (applies to its next agent launch). */
   setSurfaceWorkerFence: (surfaceId: string, on: boolean) => void;
   /** Per pty, not persisted: the switch moved under a running agent
@@ -47,7 +54,7 @@ export interface SurfaceSlice {
   /** `workspaceId` is the LOCAL workspace the pane lives in; the trailing
    *  `remoteWorkspaceId` (#1329) is the workspace on the REMOTE host that
    *  `sessionId` belongs to, which is what the liveness poll asks about. */
-  addRemoteSurface: (paneId: string, hostId: string, sessionId: string, shell?: string, cwd?: string, workspaceId?: string, owned?: boolean, remoteWorkspaceId?: string) => void;
+  addRemoteSurface: (paneId: string, hostId: string, sessionId: string, shell?: string, cwd?: string, workspaceId?: string, owned?: boolean, remoteWorkspaceId?: string, afterSurfaceId?: string) => void;
   /** `opts.workspaceId` names the workspace owning `paneId` (a terminal click in a
    *  non-active multiview tile); default is the active one. `opts.line` (1-based)
    *  scrolls the viewer to that line. The path is normalised first, so the same
@@ -200,7 +207,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
       if (!pane) return;
       const surface = createSurface(ptyId, shell, cwd);
       if (opts?.workerFence ?? ws.profile?.fenceAgents === true) surface.workerFence = true;
-      pane.surfaces.push(surface);
+      insertSurfaceAfter(pane, surface, opts?.afterSurfaceId);
       activateSurface(pane, surface.id);
     });
     persistBindingNow(get);
@@ -245,7 +252,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
     activateSurface(pane, surface.id, opts?.sourceSurfaceId);
   }),
 
-  addRemoteSurface: (paneId, hostId, sessionId, shell, cwd, workspaceId, owned, remoteWorkspaceId) => set((state: StoreState) => {
+  addRemoteSurface: (paneId, hostId, sessionId, shell, cwd, workspaceId, owned, remoteWorkspaceId, afterSurfaceId) => set((state: StoreState) => {
     // One viewer per remote session on this desktop: a session already open
     // as a tab (here or in a shadow) is not attached a second time, like
     // addEditorSurface refuses a second tab for an open file.
@@ -256,7 +263,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
     const pane = findLeafPane(ws.rootPane, paneId);
     if (!pane) return;
     const surface = createRemoteSurface(hostId, sessionId, shell || '', cwd || '', owned === true, remoteWorkspaceId);
-    pane.surfaces.push(surface);
+    insertSurfaceAfter(pane, surface, afterSurfaceId);
     activateSurface(pane, surface.id);
   }),
 

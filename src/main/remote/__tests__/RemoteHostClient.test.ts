@@ -909,3 +909,42 @@ describe('RemoteHostClient', () => {
     });
   });
 });
+
+describe('RemoteHostClient.readDirectory', () => {
+  const host = makeHost();
+
+  it('GETs /api/fs/read-directory with the encoded dir and parses the listing', async () => {
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        path: '/data/github',
+        parent: '/data',
+        entries: [
+          { name: 'wmux', path: '/data/github/wmux', isDirectory: true, isSymlink: false },
+          { name: 'notes', path: '/data/github/notes', isDirectory: false, isSymlink: true },
+        ],
+        truncated: false,
+      }),
+    }) as unknown as Response);
+    const client = new RemoteHostClient(host, fetchImpl as unknown as typeof fetch);
+
+    const result = await client.readDirectory('/data/github');
+
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${host.origin}/api/fs/read-directory?dir=${encodeURIComponent('/data/github')}`);
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${host.token}`);
+    expect(result.entries).toEqual([
+      { name: 'wmux', path: '/data/github/wmux', isDirectory: true, isSymlink: false },
+      { name: 'notes', path: '/data/github/notes', isDirectory: false, isSymlink: true },
+    ]);
+    expect(result.parent).toBe('/data');
+  });
+
+  it('maps a host refusal to a thrown error and a malformed body likewise', async () => {
+    const refused = vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ error: 'permission-denied' }) }) as unknown as Response);
+    await expect(new RemoteHostClient(host, refused as unknown as typeof fetch).readDirectory('/x')).rejects.toThrow(/permission-denied|403/);
+    const badShape = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ entries: 'nope' }) }) as unknown as Response);
+    await expect(new RemoteHostClient(host, badShape as unknown as typeof fetch).readDirectory('/x')).rejects.toThrow(/unexpected listing shape/);
+  });
+});

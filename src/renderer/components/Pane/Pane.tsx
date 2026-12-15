@@ -6,6 +6,7 @@ import { maybeDelegateExternalBrowser } from '../../utils/browserPaneActions';
 import { PRIVATE_BROWSER_PARTITION } from '../../../shared/privateBrowser';
 import { createTerminalSurface } from '../../utils/createTerminalSurface';
 import { destroyRemoteSessions, destroySurfaceRemoteSession } from '../../utils/remoteSessionTeardown';
+import { splitPaneShadowAware } from '../../utils/splitPaneShadow';
 import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import { MAX_PANES_PER_WORKSPACE } from '../../stores/slices/paneSlice';
 import { useIpc } from '../../hooks/useIpc';
@@ -54,7 +55,7 @@ import { tokenAttrs } from '../../themes';
 import PaneDecorations from '../../plugins/PaneDecorations';
 import { isRemoteMirrorVisible } from '../../stores/slices/remoteWorkspacesSlice';
 import { selectHostPickName } from '../../stores/shadowWorkspace';
-import { isShadowWorkspaceId } from '../../../shared/pcRail';
+import { isShadowWorkspaceId, parseShadowWorkspaceId } from '../../../shared/pcRail';
 import { toastFolderTrustLaunchRefusal } from '../../utils/folderTrustLaunchToast';
 import { FOLDER_TRUST_UNREADABLE_REFUSAL } from '../../../shared/folderTrustWording';
 import { nearLimitWindow } from '../../../shared/usageLimit';
@@ -642,15 +643,32 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // the store + keyboard: 'horizontal' → side-by-side columns (Ctrl+D, the new
   // pane opens right); 'vertical' → stacked rows (Ctrl+Shift+D, new pane below).
   // Pass workspace.id explicitly (not global active) so multiview targets the
-  // owning workspace — same reasoning as handleAddSurface above.
+  // owning workspace — same reasoning as handleAddSurface above. The helper
+  // splits shadow-aware: on a paired computer's workspace the new pane gets a
+  // session minted on the host instead of an empty leaf reconcile would fold.
   const handleSplitHorizontal = useCallback(() => {
-    splitPane(pane.id, 'horizontal', workspace.id);
-  }, [splitPane, pane.id, workspace.id]);
+    void splitPaneShadowAware(useStore.getState, pane.id, 'horizontal', workspace.id);
+  }, [pane.id, workspace.id]);
   const handleSplitVertical = useCallback(() => {
-    splitPane(pane.id, 'vertical', workspace.id);
-  }, [splitPane, pane.id, workspace.id]);
+    void splitPaneShadowAware(useStore.getState, pane.id, 'vertical', workspace.id);
+  }, [pane.id, workspace.id]);
   const handleAddTerminal = useCallback(() => {
     const state = useStore.getState();
+    const afterSurfaceId = pane.activeSurfaceId;
+    const sourceCwd = pane.surfaces.find((s) => s.id === afterSurfaceId)?.cwd;
+    // Shadow workspace: the tab is a session minted on the host, in the source
+    // pane's own cwd — same mint as a split, but a TAB on this pane.
+    const binding = parseShadowWorkspaceId(workspace.id);
+    if (binding) {
+      const remote = window.electronAPI?.remote;
+      if (!remote?.workspaceCreate) return;
+      void remote.workspaceCreate(binding.hostId, binding.remoteId, sourceCwd).then((res) => {
+        if (res.ok) {
+          state.addRemoteSurface(pane.id, binding.hostId, res.sessionId, undefined, undefined, workspace.id, true, binding.remoteId, afterSurfaceId);
+        }
+      }).catch(() => undefined);
+      return;
+    }
     void createTerminalSurface({
       workspaceId: workspace.id,
       paneId: pane.id,
@@ -661,8 +679,10 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       ipcInvoke,
       ptyCreate: window.electronAPI.pty.create,
       addSurface,
+      cwdOverride: sourceCwd,
+      afterSurfaceId,
     });
-  }, [addSurface, ipcInvoke, pane.id, workspace.id]);
+  }, [addSurface, ipcInvoke, pane.id, pane.activeSurfaceId, pane.surfaces, workspace.id]);
 
   const handleAddBrowser = useCallback(() => {
     // #517 external backend: send the open to the OS browser instead of
@@ -1086,11 +1106,12 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
     }
   }, [pane.id, pane.surfaces, closeSurface, closePane]);
 
-  // The tab strip's X asks first, like the close-tab shortcut. A browser
-  // panel closing itself (window.close) goes straight to handleCloseSurface.
+  // The tab strip's X closes straight away — the owner asked for no confirm
+  // step on tab close. A browser panel closing itself (window.close) goes
+  // through the same handler.
   const handleCloseSurfaceFromTab = useCallback((surfaceId: string) => {
-    useStore.getState().requestCloseTab({ workspaceId: workspace.id, paneId: pane.id, surfaceId });
-  }, [workspace.id, pane.id]);
+    handleCloseSurface(surfaceId);
+  }, [handleCloseSurface]);
 
   return (
     <div

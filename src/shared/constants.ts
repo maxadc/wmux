@@ -1079,6 +1079,9 @@ export const IPC = {
   // timeout, cached 60 s, combined with this app's live streams.
   REMOTE_HOSTS_STATUS: 'remote:hosts:status',
   REMOTE_WORKSPACES_LIST: 'remote:workspaces:list',
+  // Read one directory of a remote host (/api/fs/read-directory): the file
+  // tree follows a remote pane's cwd there. See RemoteHostClient.readDirectory.
+  REMOTE_FS_READ_DIR: 'remote:fs:read-dir',
   // Bootstrap the FIRST pane of a NEW workspace on a remote host (#1001):
   // the desktop mints the workspace id and hands it to `POST /api/sessions`
   // as an operator-authenticated caller (WebTerminalServer.rejectWorkspaceId's

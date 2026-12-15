@@ -25,7 +25,7 @@ import { sessionFiles, searchSessionFiles, SessionFileError } from './sessionFil
 import { openResolvedFile } from './openResolvedFile';
 import { SENT_FILE_CLOCK_SKEW_MS, SentFileIndex, sentFileParts, type GrantTool } from '../transcript/sentFiles';
 import { isLocalClientPath } from './clientPath';
-import { listFolders, FolderBrowseError, homeIsBrowsable } from './phoneFolders';
+import { listFolders, listDirectoryAnywhere, FolderBrowseError, homeIsBrowsable } from './phoneFolders';
 import {
   createSearchCursorCodec,
   joinWrappedRows,
@@ -3261,6 +3261,18 @@ export class WebTerminalServer {
       // pane it feeds already needs input permission, so the picker does too.
       if (!this.mayInput(principal)) return this.refuseInput(res,principal,'Folder browsing requires input permission');
       void listFolders(url.searchParams.get('path') ?? undefined, { hidden: url.searchParams.get('hidden') === '1' })
+        .then(listing => this.json(res,200,listing,{'Cache-Control':'no-store'}))
+        .catch(error => error instanceof FolderBrowseError
+          ? this.json(res,error.status,{error:error.tag})
+          : this.json(res,500,{error:'folder-list-failed'}));
+      return;
+    }
+    if (req.method === 'GET' && p === '/api/fs/read-directory') {
+      // The paired desktop's file tree following a pane's cwd on THIS machine
+      // (/api/folders is fenced to home; a cwd like /data/github is not).
+      // Auth-only like /api/workspaces: the credential already establishes
+      // device trust, and this answers names, never contents.
+      void listDirectoryAnywhere(url.searchParams.get('dir') ?? undefined)
         .then(listing => this.json(res,200,listing,{'Cache-Control':'no-store'}))
         .catch(error => error instanceof FolderBrowseError
           ? this.json(res,error.status,{error:error.tag})

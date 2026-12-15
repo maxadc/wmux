@@ -18,6 +18,9 @@ export const REMOTE_LIMITS = {
   /** `GET /api/workspaces`. A real reply is tens of KB; this leaves room for
    *  every row the bounds below allow. */
   workspacesBodyBytes: 4 * 1024 * 1024,
+  /** `GET /api/fs/read-directory`. Up to MAX_ANYWHERE_ENTRIES (5000) entries
+   *  with names and paths; a real reply is far smaller. */
+  fsDirBodyBytes: 4 * 1024 * 1024,
   /** Config probe, pair exchange, create/resize replies, error bodies. */
   smallBodyBytes: 64 * 1024,
   /**

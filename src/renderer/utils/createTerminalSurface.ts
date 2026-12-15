@@ -39,7 +39,12 @@ export interface CreateTerminalSurfaceDeps {
   defaultShell: string;
   ipcInvoke: <T>(call: () => Promise<T>) => Promise<IpcResult<T>>;
   ptyCreate: (options: PtyCreateOptions) => Promise<{ id: string; cwd?: string }>;
-  addSurface: (paneId: string, ptyId: string, shell: string, cwd: string, workspaceId?: string) => void;
+  addSurface: (paneId: string, ptyId: string, shell: string, cwd: string, workspaceId?: string, opts?: { afterSurfaceId?: string }) => void;
+  /** Start the shell in THIS directory (the current pane's own cwd) instead of
+   *  the startup default — the header's + button asks for it. */
+  cwdOverride?: string;
+  /** Insert the new tab right after this surface instead of appending. */
+  afterSurfaceId?: string;
 }
 
 /**
@@ -56,8 +61,8 @@ export async function createTerminalSurface(deps: CreateTerminalSurfaceDeps): Pr
   const workspace = deps.workspaces.find((w) => w.id === deps.workspaceId);
   if (!workspace || isShadowWorkspaceId(workspace.id)) return;
 
-  // 3 — resolve starting cwd (profile > global fallback).
-  const cwd = resolveStartupCwd({
+  // 3 — resolve starting cwd (explicit override > profile > global fallback).
+  const cwd = deps.cwdOverride ?? resolveStartupCwd({
     splitInheritsCwd: false,
     profile: workspace.profile,
     startupDirectory: deps.startupDirectory,
@@ -77,6 +82,6 @@ export async function createTerminalSurface(deps: CreateTerminalSurfaceDeps): Pr
   // 5 — on success adopt the real spawned cwd; nothing to do on failure
   // (ipcInvoke already surfaced the toast).
   if (result.ok) {
-    deps.addSurface(deps.paneId, result.data.id, 'Terminal', result.data.cwd || '', workspace.id);
+    deps.addSurface(deps.paneId, result.data.id, 'Terminal', result.data.cwd || '', workspace.id, deps.afterSurfaceId ? { afterSurfaceId: deps.afterSurfaceId } : undefined);
   }
 }

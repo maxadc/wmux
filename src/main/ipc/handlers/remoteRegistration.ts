@@ -10,6 +10,7 @@ import { RemoteAttachmentsStore } from '../../remote/RemoteAttachmentsStore';
 import * as path from 'path';
 import { getWmuxDir } from '../../../daemon/config';
 import { createSshAwareFetch, getSshTunnelRegistry } from '../../remote/SshTunnelSupervisor';
+import { loadExtraCa, wrapFetchWithCa } from '../../remote/caFetch';
 import { reviveHost } from '../../remote/SshBootstrap';
 import { runSsh } from '../../remote/sshCommand';
 
@@ -34,7 +35,11 @@ export function registerRemoteSurfaces(
   // Each tunnel start first brings the host's daemon (and with it web) back if it idled out.
   const sshTunnels = getSshTunnelRegistry(path.join(getWmuxDir(), 'ssh'), (_id, binding) =>
     reviveHost(runSsh, binding.alias, binding.remotePort));
-  const fetchImpl = createSshAwareFetch(fetch, sshTunnels, (id) => stores.store.get(id));
+  // Electron's main fetch ignores the OS CA store (and on some lines
+  // NODE_EXTRA_CA_CERTS); when an extra-CA bundle is present, trust it for the
+  // paired hosts' https origins (see caFetch.ts).
+  const extraCa = loadExtraCa();
+  const fetchImpl = createSshAwareFetch(extraCa ? wrapFetchWithCa(fetch, extraCa) : fetch, sshTunnels, (id) => stores.store.get(id));
   const disposeRemote = deps.registerRemote({ store: stores.store, attachments: stores.attachments, fetchImpl, sshTunnels });
   const disposePcRail = deps.registerPcRail({ store: stores.store, attachments: stores.attachments, fetchImpl });
   access = { store: stores.store, fetchImpl };

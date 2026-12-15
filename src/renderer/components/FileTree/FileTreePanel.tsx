@@ -4,6 +4,7 @@ import { useT } from '../../hooks/useT';
 import { selectActiveWorkspace } from '../../stores/selectors/workspaceProjections';
 import { selectRemoteScopeName } from '../Git/thisComputerOnly';
 import { findLeaf } from '../../../shared/paneUtils';
+import { parseShadowWorkspaceId, type PcRailHostFeed } from '../../../shared/pcRail';
 import type { Pane, Surface, Workspace } from '../../../shared/types';
 import { IconChevron, IconFile, IconFolder, IconRefresh, IconSearch, IconX } from '../icons';
 import { FOCUS_RING } from '../focusRing';
@@ -67,6 +68,26 @@ function dirname(p: string): string {
   const sep = separatorOf(p);
   const i = p.lastIndexOf(sep);
   return i > 0 ? p.slice(0, i) : p;
+}
+
+/**
+ * The active pane's cwd as the HOST's feed reports it — the remote truth,
+ * never read from this disk (same lookup shadowSplitCwd makes). Undefined
+ * when the workspace is not a shadow, its row is not cached, or the active
+ * surface is not a remote terminal.
+ */
+function remotePaneCwd(
+  ws: Workspace | null | undefined,
+  feeds: Record<string, PcRailHostFeed> | undefined,
+): string | undefined {
+  if (!ws) return undefined;
+  const binding = parseShadowWorkspaceId(ws.id);
+  if (!binding) return undefined;
+  const pane = findLeaf(ws.rootPane, ws.activePaneId);
+  const surface = pane?.surfaces.find((s) => s.id === pane.activeSurfaceId);
+  if (!surface || surface.surfaceType !== 'remote-terminal' || !surface.remoteSessionId) return undefined;
+  const row = feeds?.[binding.hostId]?.workspaces.find((r) => r.id === binding.remoteId);
+  return row?.panes.find((p) => p.sessionId === surface.remoteSessionId)?.cwd;
 }
 
 /** `target` relative to `base`, or `target` itself when it is not under it. */
@@ -244,9 +265,13 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
   // PC rail: another computer on screen ('' while the roster has not named it).
   // Its folders are on that computer, so no path of it is read from this disk.
   const remoteScope = useStore(selectRemoteScopeName);
+  const pcRailFeeds = useStore((s) => s.pcRailFeeds);
   const width = useStore((s) => s.fileTreeWidth);
 
-  const cwd = remoteScope !== null ? undefined : fileTreeCwd(activeWorkspace);
+  const binding = activeWorkspace ? parseShadowWorkspaceId(activeWorkspace.id) : null;
+  // Remote scope: the cwd the HOST's feed reports for the active pane; the
+  // listing then goes through the paired host, not this machine's fs.
+  const cwd = remoteScope !== null ? remotePaneCwd(activeWorkspace, pcRailFeeds) : fileTreeCwd(activeWorkspace);
 
   // Inside a git repository the tree starts at the repository's root, so a
   // pane that has cd'd into a subfolder still shows the whole project.
@@ -256,6 +281,9 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
     // A cd within the current root keeps it until the repository is resolved,
     // so a move inside the same repo does not reload the tree twice.
     setRoot((prev) => (isAtOrUnder(prev, cwd) ? prev : cwd));
+    // Git-root resolution runs `git` on THIS machine — meaningless for a
+    // remote cwd, which is its own root.
+    if (remoteScope !== null) return;
     const resolveRepo = window.electronAPI?.diff?.resolveRepo;
     if (!resolveRepo) { setRoot(cwd); return; }
     let cancelled = false;
@@ -264,7 +292,29 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
       () => { if (!cancelled) setRoot(cwd); },
     );
     return () => { cancelled = true; };
-  }, [cwd]);
+  }, [cwd, remoteScope]);
+
+  // The scope-aware directory reader: local fs for this machine, the paired
+  // host's /api/fs/read-directory for a remote cwd. Both answer directory
+  // entries; failures degrade to an empty listing, never a thrown panel.
+  const hostIdForRemote = binding?.hostId;
+  const readDirScope = useCallback(async (dirPath: string): Promise<TreeNode[]> => {
+    if (remoteScope === null) return readDir(dirPath);
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.remote;
+    if (!bridge?.readDirectory || !hostIdForRemote) return [];
+    try {
+      const res = await bridge.readDirectory(hostIdForRemote, dirPath);
+      if (!res.ok) return [];
+      return res.listing.entries
+        .map((e) => ({ name: e.name, path: e.path, isDirectory: e.isDirectory, isSymlink: e.isSymlink }))
+        .sort((a, b) => {
+          if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+    } catch {
+      return [];
+    }
+  }, [remoteScope, hostIdForRemote]);
 
   const [tree, setTree] = useState<TreeNode[]>([]);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -287,14 +337,14 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
     let cancelled = false;
     // Debounced: every keystroke would otherwise start a walk of the tree.
     const timer = setTimeout(() => {
-      void filterTree(root, filterQuery, readDir, () => cancelled).then((result) => {
+      void filterTree(root, filterQuery, readDirScope, () => cancelled).then((result) => {
         if (cancelled || !result) return;
         filteredRef.current = result;
         setFiltered(result);
       });
     }, 150);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [root, filterQuery, refreshKey]);
+  }, [root, filterQuery, refreshKey, readDirScope]);
 
   const closeFilter = useCallback(() => {
     setQuery('');
@@ -337,7 +387,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
     };
 
     const loadTree = () => {
-      readDir(root).then((nodes) => {
+      readDirScope(root).then((nodes) => {
         if (cancelled) return;
         const merged = treeRef.current.length > 0 ? mergeNodes(treeRef.current, nodes) : nodes;
         treeRef.current = merged;
@@ -352,11 +402,13 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [root, refreshKey]);
+  }, [root, refreshKey, readDirScope]);
 
-  // Watch the root for real-time changes via main's fs.watch.
+  // Watch the root for real-time changes via main's fs.watch. Remote roots
+  // have no watcher here — the 10 s poll above is the refresh for those.
   useEffect(() => {
     if (!root) return;
+    if (remoteScope !== null) return;
     const api = window.electronAPI?.fs;
     if (!api?.watch) return;
 
@@ -374,7 +426,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
       api.unwatch?.(root);
       unsub?.();
     };
-  }, [root]);
+  }, [root, remoteScope]);
 
   // Nodes are mutated in place (plain or filtered tree); a fresh top-level
   // array re-renders whichever is on screen.
@@ -398,11 +450,11 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
     target.isLoading = true;
     rerender();
 
-    const children = await readDir(target.path);
+    const children = await readDirScope(target.path);
     target.children = children;
     target.isLoading = false;
     rerender();
-  }, []);
+  }, [readDirScope]);
 
   const addEditorSurface = useStore((s) => s.addEditorSurface);
   const addPreviewSurface = useStore((s) => s.addPreviewSurface);
@@ -411,11 +463,13 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
     (node: TreeNode) => {
       setSelectedPath(node.path);
       if (!activeWorkspace) return;
+      // The editor surfaces read THIS disk; a remote path is not one of ours.
+      if (remoteScope !== null) return;
       // Images and PDFs open in a preview tab (#2150); everything else as text.
       if (isPreviewablePath(node.path)) addPreviewSurface(activeWorkspace.activePaneId, node.path);
       else addEditorSurface(activeWorkspace.activePaneId, node.path);
     },
-    [activeWorkspace, addEditorSurface, addPreviewSurface],
+    [activeWorkspace, addEditorSurface, addPreviewSurface, remoteScope],
   );
 
   // Main returns canonical paths (realpath), so the base for relative paths
@@ -581,7 +635,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
           onMouseDown={(e) => e.stopPropagation()}
           data-file-tree-menu
         >
-          {!menu.node.isDirectory && (
+          {!menu.node.isDirectory && remoteScope === null && (
             <button type="button" role="menuitem" onClick={() => runMenu(() => openFile(menu.node))} data-file-tree-action="open">
               {t('filetree.menu.open')}
             </button>
@@ -614,23 +668,25 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
               {t('filetree.menu.copyRelativePath')}
             </button>
           )}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => runMenu(() => {
-              const dir = menu.node.isDirectory ? menu.node.path : dirname(menu.node.path);
-              void revealInHost(
-                dir,
-                ptyId,
-                window.electronAPI.pty,
-                (path) => window.electronAPI?.shell?.openPath(path),
-                (detail) => useStore.getState().pushToast({ level: 'warn', message: `${t('workspace.openFailed')}: ${detail}` }),
-              );
-            })}
-            data-file-tree-action="reveal"
-          >
-            {t('workspace.openInExplorer', { app: t(fileManagerKey()) })}
-          </button>
+          {remoteScope === null && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => runMenu(() => {
+                const dir = menu.node.isDirectory ? menu.node.path : dirname(menu.node.path);
+                void revealInHost(
+                  dir,
+                  ptyId,
+                  window.electronAPI.pty,
+                  (path) => window.electronAPI?.shell?.openPath(path),
+                  (detail) => useStore.getState().pushToast({ level: 'warn', message: `${t('workspace.openFailed')}: ${detail}` }),
+                );
+              })}
+              data-file-tree-action="reveal"
+            >
+              {t('workspace.openInExplorer', { app: t(fileManagerKey()) })}
+            </button>
+          )}
         </div>
       )}
     </div>

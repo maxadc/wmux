@@ -6276,6 +6276,26 @@ describe('WebTerminalServer', () => {
     expect(await outside.json()).toEqual({ error: 'outside-home' });
   });
 
+  it('lists any absolute directory for an authenticated caller (no home fence)', async () => {
+    const info = await startRO();
+    const headers = bearer(info.token as string);
+    expect((await fetch(`${base()}/api/fs/read-directory?dir=${encodeURIComponent(os.tmpdir())}`)).status).toBe(401);
+    const noDir = await fetch(`${base()}/api/fs/read-directory`, { headers });
+    expect(noDir.status).toBe(400);
+    const res = await fetch(`${base()}/api/fs/read-directory?dir=${encodeURIComponent(os.tmpdir())}`, { headers });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const body = await res.json();
+    expect(body.entries).toEqual(expect.any(Array));
+    expect(body.truncated).toEqual(expect.any(Boolean));
+    const missing = await fetch(`${base()}/api/fs/read-directory?dir=${encodeURIComponent(path.join(os.tmpdir(), 'wmux-definitely-missing-dir'))}`, { headers });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: 'folder-not-found' });
+    const relative = await fetch(`${base()}/api/fs/read-directory?dir=relative`, { headers });
+    expect(relative.status).toBe(400);
+    expect(await relative.json()).toEqual({ error: 'invalid-path' });
+  });
+
   it('serves bounded workspace files only with authentication, transcript AND input consent', async () => {
     const info = await startRO();
     const headers = bearer(info.token as string);
