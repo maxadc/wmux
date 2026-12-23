@@ -370,9 +370,11 @@ export class AutoUpdater {
     // stays at its default true for the whole session: every boot, a user who
     // turned auto-update off still gets background checks, downloads, and the
     // "update ready" toast. Registered here so the early send lands.
-    ipcMain.on(IPC.AUTO_UPDATE_ENABLED, (_event, enabled: boolean) => {
+    ipcMain.on(IPC.AUTO_UPDATE_ENABLED, (_event, _enabled: boolean) => {
+      // Fork: upstream update checks stay off regardless of the renderer's
+      // persisted toggle.
       this.enabledFromRenderer = true;
-      this.setEnabled(enabled);
+      this.setEnabled(false);
     });
   }
 
@@ -392,53 +394,18 @@ export class AutoUpdater {
     }
 
     // Register IPC handlers on every platform so the renderer's "check for
-    // updates" UI resolves cleanly (it gets a not-available reply off win32),
-    // but only schedule background checks on a supported platform.
+    // updates" UI resolves cleanly (it gets a not-available reply off win32).
     this.registerIpcHandlers();
 
-    if (process.env.NODE_ENV === 'development') {
-      return;
+    // Fork: no upstream release detection. The official feed would offer the
+    // upstream release over this fork build and prompt an upgrade that would
+    // overwrite it. Nothing is scheduled and no background check ever runs.
+    this.enabled = false;
+    if (this.checkTimer !== null) {
+      clearInterval(this.checkTimer);
+      this.checkTimer = null;
     }
-
-    if (!isUpdaterSupported) {
-      if (darwinBelowUpdateFloor) {
-        console.log(`[AutoUpdater] Darwin ${release()} is below macOS 13, which current releases need; no update is offered.`);
-        return;
-      }
-      console.log(`[AutoUpdater] In-app updates are not supported on ${process.platform}; skipping auto-check (update via your package manager).`);
-      return;
-    }
-
-    const suffix = dataSuffix();
-    if (suffix) {
-      if (!updaterAllowedUnderSuffix()) {
-        console.log(
-          `[AutoUpdater] in-app updates are off for this instance: WMUX_DATA_SUFFIX="${suffix}" gives it its own data, ` +
-          'so it is not the installed copy an update replaces. No checks, downloads, installs or temp sweeps.',
-        );
-        return;
-      }
-      console.log(
-        `[AutoUpdater] WMUX_UPDATER_ALLOW_SUFFIX=1 (test-only): checking, downloading and verifying under WMUX_DATA_SUFFIX="${suffix}"; ` +
-        'install stays refused and temp sweeps stay off',
-      );
-    } else {
-      this.sweepAtStartup();
-    }
-
-    // #866: if the last install was refused because the install root never
-    // cleared, the waiter left a marker instead of running Setup.exe. The
-    // renderer TAKES that reason once it is mounted (UPDATE_TAKE_REFUSED_INSTALL,
-    // registered above) — main does not push it here. Without the notice the
-    // user pressed "Restart to install", watched wmux quit and come back on
-    // the SAME version, and has nothing to go on, which is how this class of
-    // failure stays invisible until someone files a bug about icons instead.
-
-    // 앱 시작 후 15초 뒤 첫 번째 확인 (시작 부하 방지)
-    setTimeout(() => this.check(), 15_000);
-
-    // 이후 주기적 확인
-    this.checkTimer = setInterval(() => this.check(), CHECK_INTERVAL_MS);
+    console.log('[AutoUpdater] upstream update checks are disabled in this fork');
   }
 
   /**
@@ -1174,15 +1141,9 @@ export class AutoUpdater {
 
   private registerIpcHandlers(): void {
     ipcMain.handle(IPC.UPDATE_CHECK, async () => {
-      if (process.env.NODE_ENV === 'development' || !isUpdaterSupported) {
-        return { status: 'not-available' };
-      }
-      // Not "up to date": nothing was checked. Settings says why (getNotice).
-      if (updatesOffForInstance()) return { status: 'disabled' };
-      // Don't await — fire and forget, results come via IPC events. A manual
-      // press is a one-shot "update now": auto-install once verified.
-      this.check(true);
-      return { status: 'checking' };
+      // Fork: upstream release checks are removed entirely — this is not the
+      // official release channel, so an official release must never be offered.
+      return { status: 'disabled' };
     });
 
     ipcMain.handle(IPC.UPDATE_INSTALL, async (_event, opts?: unknown) => {

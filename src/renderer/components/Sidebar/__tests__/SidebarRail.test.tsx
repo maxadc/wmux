@@ -164,7 +164,9 @@ describe('sidebar icon rail', () => {
     expect(more().getAttribute('aria-expanded')).toBe('true');
     const menu = document.querySelector('[data-pane-actions-menu]')!;
     expect(menu.getAttribute('role')).toBe('menu');
-    expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['Command palette⌘K', 'Settings⌘,', 'Keyboard shortcuts', 'Check for updates']);
+    // The quit pair sits before Check for updates (owner decision 2026-12-15:
+    // an always-visible exit entry, next to the other chrome verbs).
+    expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['Command palette⌘K', 'Settings⌘,', 'Keyboard shortcuts', 'Quit (keep sessions running)', 'Quit and stop all sessions', 'Check for updates']);
     expect(menu.querySelector('[data-pane-menu-footer]')?.textContent).toBe('wmux v9.9.9');
 
     act(() => item('command-palette')!.click());

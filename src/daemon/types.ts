@@ -150,6 +150,11 @@ export interface DaemonSession {
    * so recovery re-launches the command itself, not an empty shell.
    */
   exec?: { command: string };
+  /**
+   * Fork: a shell line typed once after restart recovery re-creates this
+   * interactive shell (plain SSH terminals re-launch their ssh connection).
+   */
+  replayCommand?: string;
   /** X8 supervision policy + sticky status (counters live in PaneSupervisor). */
   supervision?: DaemonSessionSupervision;
   /**

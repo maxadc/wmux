@@ -490,6 +490,34 @@ declare global {
           | { ok: true; listing: RemoteFsListing }
           | { ok: false; error: string; reason?: RemoteErrorReason }
         >;
+        /** One directory on a plain SSH target (no remote wmux). */
+        readDirectorySsh: (target: string, dir: string, port?: number) => Promise<
+          | { ok: true; listing: RemoteFsListing }
+          | { ok: false; error: string; reason?: RemoteErrorReason }
+        >;
+        /** Install OSC 7 cwd hook on a plain SSH target (bash-only). */
+        prepareSshOsc7: (target: string, port?: number, verbs?: string[]) => Promise<{ ok: true } | { ok: false; error: string }>;
+        /** Read one remote file (text) over plain SSH. */
+        readSshFile: (target: string, file: string, port?: number) => Promise<
+          { ok: true; content: string } | { ok: false; error: string }
+        >;
+        /** Write text content to a remote file over plain SSH. */
+        writeSshFile: (target: string, file: string, content: string, port?: number) => Promise<
+          { ok: true } | { ok: false; error: string }
+        >;
+        /** Watch ~/.wmux-edit-req on the remote for `code <file>` requests. */
+        startEditWatcher: (target: string, port?: number) => Promise<{ ok: true }>;
+        stopEditWatcher: (target: string, port?: number) => Promise<{ ok: true }>;
+        /** Open a remote file in the system editor (synced temp copy). */
+        openExternalSsh: (target: string, file: string, port?: number, launcher?: string) => Promise<
+          { ok: true } | { ok: false; error: string }
+        >;
+        /** Run/tunnel code-server on the remote; stop=true tears the tunnel down. */
+        codeServer: (target: string, port?: number, stop?: boolean, install?: boolean) => Promise<
+          { ok: true; url?: string; password?: string } | { ok: false; error: string }
+        >;
+        /** Subscribe to remote edit requests; returns an unsubscribe. */
+        onEditRequest: (listener: (req: { target: string; path: string }) => void) => () => void;
         /** Bootstraps the FIRST pane of a NEW workspace on `hostId` (#1001).
          *  The caller mints `workspaceId` — the daemon has no registry of its
          *  own, so this is the one place a fresh id gets minted at all.

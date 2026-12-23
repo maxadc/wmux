@@ -1531,6 +1531,12 @@ export interface DaemonCreateSessionParams {
   exec?: { command: string };
   /** X8: arm the daemon-side PaneSupervisor for this session. */
   supervision?: DaemonSupervisionPolicy;
+  /**
+   * Fork: a shell line to type once when the daemon RECOVERS this session
+   * after a restart (e.g. the ssh launch for a plain SSH terminal). Not typed
+   * on the fresh create (main does that). Persisted on the session meta.
+   */
+  replayCommand?: string;
 }
 
 /**

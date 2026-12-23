@@ -1,8 +1,8 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useT } from '../../hooks/useT';
 import { useStore } from '../../stores';
 import { selectPcRailFeedStale, selectPcRailRowAlias, selectPcRailRows } from '../../stores/selectors/pcRail';
-import { remoteWorkspaceAttentionClass, type FleetAttentionClass } from '../../stores/selectors/fleet';
+import { remoteWorkspaceAttentionClass, selectWorkspaceAttentionScores, type FleetAttentionClass } from '../../stores/selectors/fleet';
 import type { AgentStatus } from '../../../shared/types';
 import { StatusMarkView } from './AgentMarks';
 import { AGENT_STATUS_ICON } from './agentStatusIcon';
@@ -46,6 +46,27 @@ export default function HostWorkspaceList({ hostId }: { hostId: string }) {
   const state = pcRailHostState(status);
   const offline = state === 'offline' || state === 'insecure' || stale;
 
+  // The header's search and order controls apply to the host's rows too:
+  // search matches the row name, Attention re-orders by the same class rule
+  // the local list uses. Manual/recent keep the host's own order.
+  const wsSearch = useStore((s) => s.sidebarSearch);
+  const sortMode = useStore((s) => s.sidebarSortMode);
+  const visible = useMemo(() => {
+    let list = rows;
+    const q = wsSearch.trim().toLowerCase();
+    if (q) list = list.filter((w) => (w.name ?? '').toLowerCase().includes(q));
+    if (sortMode === 'attention') {
+      // The same score rule as the local list, computed over the host's rows.
+      const scores = selectWorkspaceAttentionScores(rowStore.getState());
+      list = [...list].sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0));
+    } else if (sortMode === 'name-asc' || sortMode === 'name-desc') {
+      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+      const dir = sortMode === 'name-asc' ? 1 : -1;
+      list = [...list].sort((a, b) => dir * collator.compare(a.name ?? a.id, b.name ?? b.id));
+    }
+    return list;
+  }, [rows, wsSearch, sortMode, rowStore]);
+
   // A row with no terminal (`empty`) has no pane to show: nothing opens.
   const open = useCallback((id: string): boolean => {
     const ref = parseShadowWorkspaceId(id);
@@ -88,8 +109,8 @@ export default function HostWorkspaceList({ hostId }: { hostId: string }) {
     notice = { text: t('pcRail.updatedAgo', { time: clockTime(fetchedAt) }) };
   }
 
-  const activeRowId = rows.some((w) => w.id === activeWorkspaceId) ? activeWorkspaceId : undefined;
-  const tabStopId = keyRowId ?? activeRowId ?? rows[0]?.id;
+  const activeRowId = visible.some((w) => w.id === activeWorkspaceId) ? activeWorkspaceId : undefined;
+  const tabStopId = keyRowId ?? activeRowId ?? visible[0]?.id;
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-0 pb-2" data-host-workspaces={hostId}>
@@ -104,7 +125,7 @@ export default function HostWorkspaceList({ hostId }: { hostId: string }) {
           )}
         </p>
       )}
-      {rows.length === 0 ? (
+      {visible.length === 0 ? (
         <p className="mx-4 mt-2 text-[12px] text-[var(--text-muted)]" data-host-empty>
           {t('pcRail.noWorkspaces', { name })}
         </p>
@@ -115,7 +136,7 @@ export default function HostWorkspaceList({ hostId }: { hostId: string }) {
               onFocus={(e) => setKeyRowId((e.target as HTMLElement).getAttribute('data-sidebar-row'))}
               onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKeyRowId(null); }}
             >
-              {rows.map((ws, i) => (
+              {visible.map((ws, i) => (
                 <WorkspaceItem
                   key={ws.id}
                   workspaceId={ws.id}

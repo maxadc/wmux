@@ -131,7 +131,8 @@ describe('SurfaceTabs pane action cluster', () => {
     const actions = Array.from(
       container.querySelectorAll('[data-pane-action]'),
     ).map((el) => el.getAttribute('data-pane-action'));
-    expect(actions).toEqual(['split-right', 'split-down', 'new-browser', 'stash', 'zoom']);
+    // The + (new-tab) sits FIRST in the cluster (owner decision 2026-12-15).
+    expect(actions).toEqual(['new-tab', 'split-right', 'split-down', 'new-browser', 'stash', 'zoom']);
     expect(container.querySelector('[data-pane-action="new-terminal"]')).toBeNull();
   });
 
@@ -145,7 +146,7 @@ describe('SurfaceTabs pane action cluster', () => {
     ).map((el) => el.getAttribute('data-pane-action'));
     // On the tab strip, BEFORE the cluster — it adds a surface, it does not
     // act on the pane.
-    expect(actions).toEqual(['new-terminal', 'split-right', 'split-down', 'new-browser', 'stash', 'zoom']);
+    expect(actions).toEqual(['new-terminal', 'new-tab', 'split-right', 'split-down', 'new-browser', 'stash', 'zoom']);
     const btn = container.querySelector('[data-pane-action="new-terminal"]');
     // One click, no menu — with the browser back in the cluster there is only
     // one thing left for it to do.
@@ -703,14 +704,16 @@ describe('SurfaceTabs move-tab menu entries', () => {
     }
   });
 
-  it('leaves the move entries out on a shadow workspace', () => {
+  it('keeps the move entries on a shadow workspace', () => {
     const { a } = setup(2);
     mountPane(a, { ...activeWs(), id: formatShadowWorkspaceId('host-1', 'remote-ws')! });
     openOverflowMenu();
     const keys = menuKeys();
-    expect(keys).not.toContain('move-tab-right');
-    expect(keys).not.toContain('move-tab-down');
-    expect(keys).not.toContain('move-tab-to-pane');
+    // Shadow tabs move between the shadow's own panes like local ones
+    // (owner request 2026-12-15); only host-side verbs stay hidden.
+    expect(keys).toContain('move-tab-right');
+    expect(keys).toContain('move-tab-down');
+    expect(keys).toContain('move-tab-to-pane');
   });
 
   it('lists the other panes by tag and label, and moves the tab into the chosen one', async () => {

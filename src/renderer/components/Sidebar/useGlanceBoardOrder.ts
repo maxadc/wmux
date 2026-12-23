@@ -24,7 +24,7 @@ const NONE: Record<string, number> = {};
  *   namespaced apart from local ids) and their Attention scores. They merge
  *   into the unpinned rows — see boardOrder. Memoize both.
  */
-export function useGlanceBoardOrder<T extends { id: string }>(
+export function useGlanceBoardOrder<T extends { id: string; name?: string }>(
   manual: readonly T[],
   nestedOwnerOf?: (id: string) => string | undefined,
   remote?: readonly T[],

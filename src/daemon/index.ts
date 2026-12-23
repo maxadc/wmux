@@ -2308,6 +2308,31 @@ function finishRecoveredPane(sessionManager: DaemonSessionManager, recoveredId: 
 // recoverSessions); a held user shell's promote gets the same budget (#3049).
 const RECOVERY_PTY_RETRIES = 8;
 
+/**
+ * Fork: after recovery re-creates an interactive shell, type the recorded
+ * launch line once (plain SSH terminals re-run their ssh command) so the pane
+ * comes back connected instead of sitting at a bare cmd/PowerShell prompt.
+ */
+function scheduleReplayOnRecover(sessionManager: DaemonSessionManager, sessionId: string, cmd: string | undefined): void {
+  if (!cmd || cmd.trim().length === 0) return;
+  const write = (attempt: number): void => {
+    const managed = sessionManager.getSession(sessionId);
+    if (!managed || managed.meta.state === 'dead' || managed.meta.state === 'suspended') return;
+    if (attempt < 5) {
+      setTimeout(() => write(attempt + 1), 250);
+      return;
+    }
+    try {
+      const data = `${cmd}\r`;
+      managed.ptyProcess.write(data);
+      managed.bridge.noteInput(data, true);
+    } catch {
+      /* pane closed mid-recovery */
+    }
+  };
+  setTimeout(() => write(0), 300);
+}
+
 async function recoverSessions(
   stateWriter: StateWriter,
   sessionManager: DaemonSessionManager,
@@ -2587,6 +2612,7 @@ async function recoverSessions(
             // session this relaunches the supervised command itself (the
             // reboot-survival story), not an empty shell.
             exec: session.exec,
+            ...(session.replayCommand ? { replayCommand: session.replayCommand } : {}),
               // X6: if the exec unit is an agent, resume its conversation
               // (non-persisted launch command; meta.exec.command stays original).
               execLaunchCommand: resumeLaunchCommand(session, spoolBindings.get(session.id)),
@@ -2672,6 +2698,7 @@ async function recoverSessions(
             deadTtlHours: session.deadTtlHours,
             // X8: replay exec unit + supervision (see suspended path above).
             exec: session.exec,
+            ...(session.replayCommand ? { replayCommand: session.replayCommand } : {}),
             // X6: resume the agent conversation on replay (see suspended path).
             execLaunchCommand: resumeLaunchCommand(session, spoolBindings.get(session.id)),
             supervision: session.supervision,
@@ -2724,6 +2751,7 @@ async function recoverSessions(
           deadTtlHours: session.deadTtlHours,
           // X8: replay exec unit + supervision (see suspended path above).
           exec: session.exec,
+          ...(session.replayCommand ? { replayCommand: session.replayCommand } : {}),
           // X6: resume the agent conversation on replay (see suspended path).
           execLaunchCommand: resumeLaunchCommand(session, spoolBindings.get(session.id)),
           supervision: session.supervision,
@@ -2749,6 +2777,13 @@ async function recoverSessions(
         changed = true;
       }
     }
+  }
+
+  // Fork: re-type each recovered pane's persisted launch line once (SSH tabs
+  // come back connected, not sitting at a default shell).
+  for (const id of recoveredIds) {
+    const persisted = state.sessions.find((s) => s.id === id);
+    if (persisted?.replayCommand) scheduleReplayOnRecover(sessionManager, id, persisted.replayCommand);
   }
 
   if (changed) {
@@ -3048,6 +3083,9 @@ function registerRpcHandlers(
       ...(local?.handoffFrom ? { handoffFrom: local.handoffFrom } : {}),
       ...(local?.paneAccount ? { paneAccount: local.paneAccount } : {}),
       ...(local?.remoteDurable ? { remoteDurable: true as const } : {}),
+      ...(typeof p.replayCommand === 'string' && p.replayCommand.length > 0 && p.replayCommand.length <= 4096
+        ? { replayCommand: p.replayCommand }
+        : {}),
       supervision: p.supervision
         ? {
             restart: p.supervision.restart,
@@ -4035,6 +4073,7 @@ function registerRpcHandlers(
             lastActivity: session.lastActivity,
             deadTtlHours: session.deadTtlHours,
             exec: session.exec,
+            ...(session.replayCommand ? { replayCommand: session.replayCommand } : {}),
             execLaunchCommand: startFresh ? undefined : resumeLaunchCommand(session, readResumeSpoolMap().get(session.id)),
             supervision: session.supervision,
             scrollbackData,
@@ -4104,6 +4143,7 @@ function registerRpcHandlers(
         }
       }
       if (promoted.supervision) paneSupervisor.arm(sessionId, promoted.supervision, promoted.supervision.status);
+      if (session.replayCommand) scheduleReplayOnRecover(sessionManager, sessionId, session.replayCommand);
       stateWriter.saveImmediate(buildState(sessionManager));
 
       if (session.bufferDumpPath) {

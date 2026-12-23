@@ -4,7 +4,7 @@ import { sanitizeClaudeEffort } from '../../../shared/claudeModels';
 import type { StoreState } from '../index';
 import { createWorkspace, clonePaneTreeFresh, assignPaneOrdinals, generateId, BUILTIN_TEMPLATES, DEFAULT_PREFIX_CONFIG, buildDefaultCustomKeybindings, upgradeDefaultKeybindingsForPlatform, TERMINAL_STATES, NOTIFICATION_CATEGORIES, type ArchivedWorkspace, type Pane, type PaneLeaf, PROMPT_CACHE_TTL_MAX_MINUTES, type PromptCacheTtlMinutes, type SessionData, type StashedPane, type SurfaceHandoff, type Workspace, type WorkspaceMetadata, type WorkspaceProfile } from '../../../shared/types';
 import { normalizeStarPromptState } from '../../../shared/starPrompt';
-import { normalizeWorkspaceProfile } from '../../../shared/workspaceProfile';
+import { normalizeWorkspaceProfile, normalizeSshEditVerbs } from '../../../shared/workspaceProfile';
 import { builtinOwning, effectiveBindings, overridesFromDisabledCombos, sanitizeShortcutOverrides } from '../../../shared/keymap';
 import { normalizeWorkspaceColor, type WorkspaceColorId } from '../../../shared/workspaceColors';
 import { normalizeWorkspaceGroups, resolveWorkspaceGroupId } from '../../../shared/workspaceGroups';
@@ -1865,6 +1865,33 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       // predates it carries only the flag, which maps onto 'attention'.
       state.sidebarSortMode = resolveSidebarSortMode(data);
       state.sidebarSortModeChosen = data.sidebarSortModeChosen === true;
+      // Global remote edit verbs: normalize on load so a torn session cannot
+      // smuggle an unknown action or an unsafe verb key into the store.
+      state.sshEditVerbs = normalizeSshEditVerbs(data.sshEditVerbs) ?? {};
+      state.sshEditExternal = data.sshEditExternal === true;
+      // One-shot migration (2026-12-23): these were per-workspace profile
+      // fields before going global. A session whose global copy is empty but
+      // whose workspace profiles still carry one adopts it, so nothing the
+      // user configured is lost on the switch. An explicit empty global verb
+      // map only wins when no profile offers one.
+      if (!Object.keys(state.sshEditVerbs).length) {
+        for (const w of data.workspaces ?? []) {
+          const prof = w.profile as { sshEditVerbs?: unknown } | undefined;
+          if (prof?.sshEditVerbs !== undefined) {
+            state.sshEditVerbs = normalizeSshEditVerbs(prof.sshEditVerbs) ?? {};
+            break;
+          }
+        }
+      }
+      if (!state.sshEditExternal) {
+        for (const w of data.workspaces ?? []) {
+          const prof = w.profile as { sshEditExternal?: unknown } | undefined;
+          if (prof?.sshEditExternal === true) {
+            state.sshEditExternal = true;
+            break;
+          }
+        }
+      }
       state.sidebarSortMigrated = sortModeMigratedToAttention(data);
       {
         const liveIds = new Set((data.workspaces ?? []).map((w) => w.id));

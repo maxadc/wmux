@@ -16,7 +16,7 @@ import type { A2aLinkOfferRecordV1, A2aLinkRecordV1 } from '../../../shared/a2aR
 import type { DropEdge } from '../../components/Pane/paneDrag';
 import { findPane, getLeafPanes, getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import { STASHABLE_SURFACE_TYPES } from '../../../shared/paneStash';
-import { isShadowWorkspace } from '../shadowWorkspace';
+
 import { isChatV2Covering } from '../../components/ChatV2/coverage';
 import { isTerminalKindSurfaceType } from '../../components/Pane/surfaceKinds';
 import { MAX_PANES_PER_WORKSPACE } from './paneLimits';
@@ -172,7 +172,11 @@ function hasKey(record: object, key: string): boolean {
 function baseRefusal(state: MoveRefusalState, wsId: string, surfaceId: string): MoveRefusal | Located {
   const ws = state.workspaces.find((w) => w.id === wsId);
   if (!ws) return 'not-found';
-  if (state.readOnly || isShadowWorkspace(ws)) return 'read-only';
+  // A shadow workspace is another computer's mirror, but its tabs are still
+  // movable between its panes: the move re-attaches the remote session in the
+  // target leaf, same as a local move (owner request 2026-12-15). Only the
+  // read-only web mirror refuses.
+  if (state.readOnly) return 'read-only';
   if (state.paneGate !== 'ready') return 'not-ready';
   const loc = locateSurface(state, wsId, surfaceId);
   if (loc === null || loc === 'no-ws') return 'not-found';

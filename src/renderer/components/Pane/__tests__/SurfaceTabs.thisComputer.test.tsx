@@ -71,18 +71,21 @@ describe('SurfaceTabs new browser label (PC rail)', () => {
 });
 
 describe('SurfaceTabs on a shadow workspace (PC rail)', () => {
-  it('hides split and new browser in the header and split, new pane and snap in the menu', () => {
+  it('keeps split (host-minted) in the header and menu on a shadow; new browser and snap stay menu-side', () => {
     mount('shadow:h1:w1');
-    for (const action of ['split-right', 'split-down', 'new-browser']) {
-      expect(container.querySelector(`[data-pane-action="${action}"]`), action).toBeNull();
+    // Split works on a shadow: the new pane's session is minted on the host
+    // (split-pane-shadow), so the header cluster keeps it (owner call
+    // 2026-12-15, same ruling as the move verbs).
+    for (const action of ['split-right', 'split-down']) {
+      expect(container.querySelector(`[data-pane-action="${action}"]`), action).not.toBeNull();
     }
+    // A new browser opens on THIS computer: menu-only on a shadow.
+    expect(container.querySelector('[data-pane-action="new-browser"]')).toBeNull();
     expect(container.querySelector('[data-pane-action="stash"]')).not.toBeNull();
     act(() => {
       container.firstElementChild!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     });
     const keys = [...document.querySelectorAll('[data-pane-menu-action]')].map((el) => el.getAttribute('data-pane-menu-action'));
-    expect(keys).not.toContain('split-right');
-    expect(keys).not.toContain('split-down');
     expect(keys.some((k) => k?.startsWith('snap-'))).toBe(false);
     expect(document.querySelector('[data-pane-menu-action="new-browser"]')?.textContent).toContain('Browser (this computer)');
   });

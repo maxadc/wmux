@@ -24,6 +24,8 @@ import EditorPanel from '../Editor/EditorPanel';
 import PreviewPanel from '../Preview/PreviewPanel';
 import CompanyBoardPanel from '../Company/CompanyBoardPanel';
 import DiffPanel from '../Diff/DiffPanel';
+import { noWorkspaceGrantMessage } from '../Remote/noWorkspaceGrant';
+import type { PcRailBridge } from '../../../preload/preload';
 import RemotePaneSurface from '../Remote/RemotePaneSurface';
 import AddRemotePaneModal from '../Remote/AddRemotePaneModal';
 import SurfacePlaceholder from './SurfacePlaceholder';
@@ -61,6 +63,7 @@ import { FOLDER_TRUST_UNREADABLE_REFUSAL } from '../../../shared/folderTrustWord
 import { nearLimitWindow } from '../../../shared/usageLimit';
 import { bringBackAt, findBringBackPair } from '../../utils/continueInAgent';
 import { agentRow } from '../../../shared/agentIdentity';
+import { buildSshLaunchCommand, isSshLaunchCommand, parseSshPort, withSshInitialDir } from '../../../shared/sshLaunch';
 
 interface PaneProps {
   pane: PaneLeaf;
@@ -662,11 +665,35 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
     if (binding) {
       const remote = window.electronAPI?.remote;
       if (!remote?.workspaceCreate) return;
-      void remote.workspaceCreate(binding.hostId, binding.remoteId, sourceCwd).then((res) => {
+      // The cwd is the host's truth for the source session — the row's answer,
+      // never this disk's: a remote surface carries no local cwd, and the
+      // daemon refuses a mint without one (same resolution as a split).
+      const srcSurface = pane.surfaces.find((s) => s.id === afterSurfaceId);
+      const row = state.pcRailFeeds?.[binding.hostId]?.workspaces.find((r) => r.id === binding.remoteId);
+      const cwd = srcSurface?.remoteSessionId
+        ? row?.panes.find((p) => p.sessionId === srcSurface.remoteSessionId)?.cwd
+        : undefined;
+      void remote.workspaceCreate(binding.hostId, binding.remoteId, cwd).then((res) => {
         if (res.ok) {
           state.addRemoteSurface(pane.id, binding.hostId, res.sessionId, undefined, undefined, workspace.id, true, binding.remoteId, afterSurfaceId);
+          // Refresh the host's list now so the row carries the new session
+          // before any reconcile runs (same guard a split uses).
+          const bridge = (window.electronAPI as unknown as { pcRail?: PcRailBridge } | undefined)?.pcRail;
+          void bridge?.refresh?.({ hostId: binding.hostId }).catch(() => undefined);
+        } else {
+          if (res.reason === 'auth-rejected') state.setRemoteHostAuthRejected(binding.hostId, true);
+          const pc = state.pcRailHosts?.find((h) => h.id === binding.hostId)?.label ?? binding.hostId;
+          pushToast({
+            message: noWorkspaceGrantMessage(t, res.reason, pc) ?? t('remote.createWorkspaceFailed', { error: res.error }),
+            level: 'error',
+          });
         }
-      }).catch(() => undefined);
+      }).catch((err: unknown) => {
+        pushToast({
+          message: t('remote.createWorkspaceFailed', { error: err instanceof Error ? err.message : String(err) }),
+          level: 'error',
+        });
+      });
       return;
     }
     void createTerminalSurface({
@@ -690,6 +717,207 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
     if (maybeDelegateExternalBrowser(undefined)) return;
     addBrowserSurface(pane.id, undefined, undefined, workspace.id);
   }, [addBrowserSurface, pane.id, workspace.id]);
+
+  const spawnSshTerminal = useCallback((sshTarget: string, command?: string, sshPort?: number) => {
+    const state = useStore.getState();
+    const afterSurfaceId = pane.activeSurfaceId;
+    // Verbs: the default `code` plus every custom verb in the GLOBAL verb map
+    // — the remote rcfile gets a shim for each.
+    const verbs = ['code', ...Object.keys(state.sshEditVerbs ?? {})];
+    void (window.electronAPI as any)?.remote?.prepareSshOsc7?.(sshTarget, sshPort, verbs).catch(() => undefined);
+    void createTerminalSurface({
+      workspaceId: workspace.id,
+      paneId: pane.id,
+      paneGate: state.paneGate,
+      workspaces: state.workspaces,
+      startupDirectory: state.startupDirectory,
+      defaultShell: state.defaultShell,
+      ipcInvoke,
+      ptyCreate: window.electronAPI.pty.create,
+      addSurface,
+      afterSurfaceId,
+      initialCommand: command ?? buildSshLaunchCommand(sshTarget, undefined, sshPort),
+      sshTarget,
+      sshPort,
+      title: sshTarget,
+    });
+  }, [addSurface, ipcInvoke, pane.id, pane.activeSurfaceId, workspace.id]);
+
+  const sshLaunchFor = useCallback((profile: { sshTarget?: string; sshInitialDir?: string; defaultPaneCommand?: string; sshPort?: number } | undefined, target: string): string => {
+    if (profile?.defaultPaneCommand && isSshLaunchCommand(profile.defaultPaneCommand)) {
+      return withSshInitialDir(profile.defaultPaneCommand, profile.sshInitialDir);
+    }
+    const port = profile?.sshPort ?? parseSshPort(profile?.defaultPaneCommand);
+    return buildSshLaunchCommand(target, profile?.sshInitialDir, port);
+  }, []);
+
+  const handleAddSshTerminal = useCallback(() => {
+    // A default SSH target saved in the workspace profile (right-click the
+    // workspace → Configure profile) opens straight away and asks nothing.
+    const live = useStore.getState().workspaces.find((w) => w.id === workspace.id) ?? workspace;
+    const savedTarget = live.profile?.sshTarget;
+    if (savedTarget) {
+      const port = live.profile?.sshPort ?? parseSshPort(live.profile?.defaultPaneCommand);
+      spawnSshTerminal(savedTarget, sshLaunchFor(live.profile, savedTarget), port);
+      return;
+    }
+    // window.prompt is unavailable in Electron; use a tiny in-page prompt.
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35)';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#1e1e2e;color:#cdd6f4;padding:16px;border-radius:8px;min-width:360px;font:13px sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+    const label = document.createElement('div');
+    label.textContent = t('pane.newSshTerminalPrompt');
+    label.style.marginBottom = '8px';
+    const input = document.createElement('input');
+    input.value = savedTarget ?? 'root@';
+    input.style.cssText = 'width:100%;box-sizing:border-box;padding:6px 8px;border-radius:4px;border:1px solid #555;background:#11111b;color:#cdd6f4;outline:none';
+    const row = document.createElement('div');
+    row.style.cssText = 'margin-top:10px;display:flex;gap:8px;justify-content:flex-end';
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    cancel.style.cssText = 'padding:4px 10px';
+    const ok = document.createElement('button');
+    ok.textContent = 'OK';
+    ok.style.cssText = 'padding:4px 10px';
+    row.append(cancel, ok); box.append(label, input, row); overlay.append(box); document.body.appendChild(overlay);
+    input.focus(); input.select();
+    const close = () => overlay.remove();
+    cancel.onclick = close;
+    overlay.onclick = (e) => { if (e.target === overlay) close(); };
+    const submit = () => {
+      const val = input.value.trim();
+      close();
+      if (!val) return;
+      if (/[\s"'`;&|><$(){}\\]/.test(val)) { pushToast({ message: 'Invalid SSH target', level: 'error' }); return; }
+      spawnSshTerminal(val, sshLaunchFor(live.profile, val), live.profile?.sshPort ?? parseSshPort(live.profile?.defaultPaneCommand));
+    };
+    ok.onclick = submit;
+    input.onkeydown = (e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') close(); };
+  }, [spawnSshTerminal, sshLaunchFor, workspace, t]);
+
+  // Remote `code <file>` edit requests: one refcounted watcher per distinct
+  // ssh target in this pane; a request opens the file in an editor tab here,
+  // which reads/writes it back over the ssh fs channel.
+  const sshWatcherPairs = useMemo(() => {
+    const pairs: { target: string; port?: number }[] = [];
+    const seen = new Set<string>();
+    for (const s of pane.surfaces) {
+      if (s.sshTarget && !seen.has(s.sshTarget)) {
+        seen.add(s.sshTarget);
+        pairs.push({ target: s.sshTarget, port: s.sshPort });
+      }
+    }
+    // Profile-driven SSH panes (workspace profile `ssh ...` startup command +
+    // default target) carry no per-surface tag; same pairing rule as the file
+    // tree's activeSshTarget.
+    const prof = workspace.profile;
+    if (prof?.sshTarget && !seen.has(prof.sshTarget) && /(^|[\\/\s"])ssh(\.exe)?(\s|$)/i.test(prof.defaultPaneCommand ?? '')) {
+      seen.add(prof.sshTarget);
+      pairs.push({ target: prof.sshTarget, port: prof.sshPort ?? parseSshPort(prof.defaultPaneCommand) });
+    }
+    return pairs;
+  }, [pane.surfaces, workspace.profile]);
+  useEffect(() => {
+    if (sshWatcherPairs.length === 0) return;
+    const bridge = (window.electronAPI as any)?.remote;
+    if (!bridge?.startEditWatcher) return;
+    for (const p of sshWatcherPairs) void bridge.startEditWatcher(p.target, p.port).catch(() => undefined);
+    const off = bridge.onEditRequest?.((req: { target: string; path: string; verb?: string }) => {
+      const pair = sshWatcherPairs.find((p) => p.target === req.target);
+      if (!pair || !req.path) return;
+      const live = useStore.getState();
+      const verb = req.verb || 'code';
+      // Verb → action: the GLOBAL verb map wins; the default `code` verb
+      // follows the global external-editor switch; anything unknown opens built-in.
+      const mapped = live.sshEditVerbs?.[verb];
+      const action = mapped ?? (verb === 'code' && live.sshEditExternal ? 'system' : 'builtin');
+      const dispatch = (act: 'builtin' | 'system' | 'vscode' | 'chooser' | `exec:${string}`) => {
+        if (act === 'builtin') {
+          useStore.getState().addEditorSurface(pane.id, req.path, {
+            workspaceId: workspace.id,
+            sshTarget: pair.target,
+            sshPort: pair.port,
+          });
+          return;
+        }
+        if (act === 'system' || act === 'vscode' || act.startsWith('exec:')) {
+          void bridge.openExternalSsh(pair.target, req.path, pair.port, act).catch(() => undefined);
+          return;
+        }
+        // chooser: ask, then dispatch.
+        showEditChooser().then((pick) => {
+          if (pick) dispatch(pick);
+        });
+      };
+      dispatch(action);
+    });
+    return () => {
+      off?.();
+      for (const p of sshWatcherPairs) void bridge.stopEditWatcher(p.target, p.port).catch(() => undefined);
+    };
+  }, [sshWatcherPairs, pane.id, workspace.id]);
+
+  // "chooser" action: a tiny in-page dialog asking how to open the file.
+  const showEditChooser = useCallback((): Promise<'builtin' | 'system' | 'vscode' | null> => {
+    return new Promise((resolve) => {
+      const overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35)';
+      const box = document.createElement('div');
+      box.style.cssText = 'background:#1e1e2e;color:#cdd6f4;padding:16px;border-radius:8px;min-width:340px;font:13px sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+      const label = document.createElement('div');
+      label.textContent = t('pane.editChooserPrompt');
+      label.style.marginBottom = '10px';
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap';
+      const close = () => overlay.remove();
+      const mk = (text: string, pick: 'builtin' | 'system' | 'vscode') => {
+        const b = document.createElement('button');
+        b.textContent = text;
+        b.style.cssText = 'padding:4px 10px';
+        b.onclick = () => { close(); resolve(pick); };
+        return b;
+      };
+      const cancel = document.createElement('button');
+      cancel.textContent = t('pane.editChooserCancel');
+      cancel.style.cssText = 'padding:4px 10px';
+      cancel.onclick = () => { close(); resolve(null); };
+      row.append(mk(t('pane.editChooserBuiltin'), 'builtin'), mk(t('pane.editChooserSystem'), 'system'), mk(t('pane.editChooserVscode'), 'vscode'), cancel);
+      box.append(label, row);
+      overlay.append(box);
+      document.body.appendChild(overlay);
+      overlay.onclick = (e) => { if (e.target === overlay) { close(); resolve(null); } };
+    });
+  }, [t]);
+
+  // code-server on this workspace's SSH target: run/tunnel it, then open the
+  // URL in a browser tab. First call asks to install when the binary is missing.
+  const handleOpenCodeServer = useCallback(() => {
+    const live = useStore.getState().workspaces.find((w) => w.id === workspace.id) ?? workspace;
+    const target = live.profile?.sshTarget;
+    if (!target) { pushToast({ message: t('pane.newSshTerminalPrompt'), level: 'error' }); return; }
+    const port = live.profile?.sshPort ?? parseSshPort(live.profile?.defaultPaneCommand);
+    const bridge = (window.electronAPI as any)?.remote;
+    const finish = (res: { ok: boolean; url?: string; password?: string; error?: string }) => {
+      if (res?.ok && res.url) {
+        addBrowserSurface(pane.id, res.url, undefined, workspace.id);
+        if (res.password) pushToast({ message: `${t('pane.codeServerPassword')}: ${res.password}`, level: 'info' });
+      } else if (res?.error === 'code-server not installed') {
+        // Offer the official install script once, then retry.
+        void bridge?.codeServer?.(target, port, false, true).then((res2: { ok: boolean; url?: string; password?: string; error?: string }) => {
+          if (res2?.ok && res2.url) {
+            addBrowserSurface(pane.id, res2.url, undefined, workspace.id);
+            if (res2.password) pushToast({ message: `${t('pane.codeServerPassword')}: ${res2.password}`, level: 'info' });
+          } else {
+            pushToast({ message: res2?.error || 'code-server failed', level: 'error' });
+          }
+        }).catch(() => pushToast({ message: 'code-server failed', level: 'error' }));
+      } else {
+        pushToast({ message: res?.error || 'code-server failed', level: 'error' });
+      }
+    };
+    void bridge?.codeServer?.(target, port, false, false).then(finish).catch(() => pushToast({ message: 'code-server failed', level: 'error' }));
+  }, [addBrowserSurface, pane.id, workspace, t]);
 
   // Never delegated to the external backend: the OS browser cannot honour
   // "private", so a private tab always opens in the app's own webview.
@@ -1305,6 +1533,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
         onAddRemote={handleAddRemote}
         onSplitHorizontalRemote={handleSplitRemoteHorizontal}
         onSplitVerticalRemote={handleSplitRemoteVertical}
+        onAddSshTerminal={handleAddSshTerminal}
+        onOpenCodeServer={handleOpenCodeServer}
       />
       </div>
       {split && (
@@ -1849,6 +2079,8 @@ export function SplitSurfaceView({
           lineSeq={surface.editorLineSeq}
           isActive={drawn}
           surfaceId={surface.id}
+          sshTarget={surface.sshTarget}
+          sshPort={surface.sshPort}
         />
       );
     }

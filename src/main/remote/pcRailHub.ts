@@ -168,7 +168,11 @@ export class PcRailHub {
       const tokenKind = stored?.tokenKind;
       // An SSH host was paired by `wmux web pair --kind desktop`, the one flow
       // that mints the workspace-create grant; the host must also advertise it.
-      const canCreateWorkspace = !!stored?.ssh && poller?.createGrant === true;
+      // A web-paired desktop holding the operator token is the same trusted
+      // credential (the remote accepts it for workspace creation), so it gets
+      // the offer too when the remote advertises the grant.
+      const canCreateWorkspace = poller?.createGrant === true
+        && (!!stored?.ssh || stored?.tokenKind === 'operator');
       return {
         id: h.id,
         label: h.label,

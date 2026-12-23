@@ -106,6 +106,14 @@ export interface Surface {
    * non-destructive by default.
    */
   remoteOwned?: boolean;
+  /**
+   * Plain SSH terminal (no remote wmux). The local PTY runs an ssh client to
+   * this target (e.g. `root@192.168.1.254`); the file tree uses an SSH channel
+   * to list/follow the remote cwd. Bash-only remote assumed.
+   */
+  sshTarget?: string;
+  /** Optional SSH port for sshTarget (used by the SSH file-tree channel). */
+  sshPort?: number;
   /** J2 — diff 서피스: 대상 태스크 id. diff 내용은 파생 데이터(열 때마다 재계산). */
   diffTaskId?: string;
   /**
@@ -289,6 +297,33 @@ export interface WorkspaceProfile {
    * shell:wsl-distros). Absent = the Terminal › WSL distribution setting.
    */
   wslDistro?: string;
+  /**
+   * Default SSH target for "New SSH terminal…" in this workspace (e.g.
+   * `root@192.168.1.250`). When set, the command uses it without asking.
+   * Bash-only remote, like all plain SSH file-tree follow.
+   */
+  sshTarget?: string;
+  /**
+   * Initial remote directory for SSH terminals in this workspace (e.g.
+   * `/data/root_data`). Passed over the ssh launch line; falls back to home
+   * when empty or missing on the remote.
+   */
+  sshInitialDir?: string;
+  /** SSH port for the default SSH target (optional; also parsed from a `-p` in defaultPaneCommand). */
+  sshPort?: number;
+  /**
+   * Remote `code <file>` requests open in the system's external editor (a
+   * synced temp copy written back on change) instead of the built-in editor.
+   */
+  sshEditExternal?: boolean;
+  /**
+   * Extra edit-request verbs for this workspace's SSH terminals: each maps a
+   * command name defined on the remote (`aaa`, `bbb`, …) to the local action
+   * that opens the file. The default verb `code` follows sshEditExternal.
+   * A value is one of the built-in actions, or `exec:<path>` naming a local
+   * program to open the synced temp copy with (e.g. `exec:D:\Tools\edit.exe`).
+   */
+  sshEditVerbs?: Record<string, 'builtin' | 'system' | 'vscode' | 'chooser' | `exec:${string}`>;
 }
 
 // Validation caps — enforced by shared/workspaceProfile.ts.
@@ -298,6 +333,7 @@ export const WORKSPACE_PROFILE_ENV_VALUE_MAX = 8192;
 export const WORKSPACE_PROFILE_COMMAND_MAX = 4096;
 export const WORKSPACE_PROFILE_STARTUP_CWD_MAX = 1024;
 export const WORKSPACE_PROFILE_SHELL_MAX = 1024;
+export const WORKSPACE_PROFILE_SSH_TARGET_MAX = 256;
 
 // === Workspace: a named collection of panes ===
 export interface Workspace {
@@ -1153,6 +1189,10 @@ export interface SessionData {
   sidebarSortMode?: string;
   /** The sort mode was chosen by the user (kept across the 2026-09-25 default flip). */
   sidebarSortModeChosen?: boolean;
+  /** Global remote edit-request verb map (verb → action); normalized on load. */
+  sshEditVerbs?: Record<string, string>;
+  /** Global: the default `code` verb opens in the external editor. */
+  sshEditExternal?: boolean;
   /** Workspaces pinned to the top of the sidebar (2026-09-26; before that a pin
    *  held a manual slot in the Attention order — same shape, loaded as pinned-to-top). */
   sidebarPinnedIds?: string[];

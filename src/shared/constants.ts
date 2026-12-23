@@ -793,6 +793,10 @@ export const IPC = {
   // CPU use of wmux + all its child processes, percent of the whole machine
   // (renderer -> main, invoke). null until a baseline sample exists.
   APP_CPU: 'app:cpu',
+  // Renderer-initiated quit (status bar power menu / any future UI entry).
+  // mode 'detach' = tray default quit (daemon + sessions keep running);
+  // 'shutdown' = full teardown, same flag the tray's shutdown item sets.
+  APP_QUIT: 'app:quit',
   // Windows "start on login" toggle. GET queries the per-user Run registry key
   // (source of truth) and returns { enabled }. SET adds/removes it and returns
   // the post-op state. No-op returning { enabled: false } off-Windows.
@@ -1082,6 +1086,20 @@ export const IPC = {
   // Read one directory of a remote host (/api/fs/read-directory): the file
   // tree follows a remote pane's cwd there. See RemoteHostClient.readDirectory.
   REMOTE_FS_READ_DIR: 'remote:fs:read-dir',
+  SSH_FS_READ_DIR: 'ssh:fs:read-dir',
+  SSH_FS_READ_FILE: 'ssh:fs:read-file',
+  SSH_FS_WRITE_FILE: 'ssh:fs:write-file',
+  SSH_PREPARE_OSC7: 'ssh:prepare-osc7',
+  // Plain-SSH `code <file>` edit requests: a persistent background ssh loop
+  // watches ~/.wmux-edit-req on the remote and forwards requests to the
+  // renderer (SSH_EDIT_REQUEST), which opens the file in an editor tab.
+  SSH_EDIT_WATCHER_START: 'ssh:edit-watcher:start',
+  SSH_EDIT_WATCHER_STOP: 'ssh:edit-watcher:stop',
+  SSH_EDIT_REQUEST: 'ssh:edit-request',
+  // Open a remote file in the system editor via a synced temp copy.
+  SSH_OPEN_EXTERNAL: 'ssh:open-external',
+  // Run/tunnel code-server on a plain SSH target.
+  SSH_CODE_SERVER: 'ssh:code-server',
   // Bootstrap the FIRST pane of a NEW workspace on a remote host (#1001):
   // the desktop mints the workspace id and hands it to `POST /api/sessions`
   // as an operator-authenticated caller (WebTerminalServer.rejectWorkspaceId's

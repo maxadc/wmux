@@ -5,6 +5,7 @@ import { useT } from '../../hooks/useT';
 import { t } from '../../i18n';
 import type { Notification, Workspace } from '../../../shared/types';
 import { StatusClockUsage, StatusClockTime } from './StatusClock';
+import QuitMenu from './QuitMenu';
 import { selectActiveWorkspaceSummary } from '../../stores/selectors/workspaceProjections';
 import { tokenAttrs } from '../../themes';
 import { HIT_TARGET_24 } from '../hitArea';
@@ -299,6 +300,9 @@ export default function StatusBar() {
         <NotificationBellBadgeView unreadCount={unreadCount} securityCount={securityCount} onActivate={toggleNotificationPanel} />
         {/* A5: 메모리 + 시각(시계 커서 의존) — 분리된 소형 컴포넌트. */}
         <StatusClockTime />
+        {/* Always-visible exit: the tray can hide in the overflow flyout and the
+            native menu bar behind Alt (owner request 2026-12-15). */}
+        <QuitMenu />
       </div>
     </div>
   );

@@ -48,6 +48,10 @@ import { normalizeWorkspaceColor } from '../../../shared/workspaceColors';
 import { DEVICE_KIND_HEADER } from '../../../shared/web';
 import { HostStatusProber, combineHostStatus } from '../../remote/hostStatus';
 import { RemoteBodyTooLargeError, readBoundedJson } from '../../remote/readBoundedJson';
+import { sshReadDir, sshReadFile, sshWriteFile, sshEnsureOsc7Rc, sanitizeVerb } from '../../remote/sshFs';
+import { startEditWatcher, stopEditWatcher, stopAllEditWatchers } from '../../remote/sshEditWatcher';
+import { openExternalEdit, stopAllExternalEdits } from '../../remote/sshExternalEdit';
+import { startCodeServer, stopCodeServer, stopAllCodeServers } from '../../remote/sshCodeServer';
 import { REMOTE_LIMITS, clampRemoteGeometry } from '../../../shared/remoteLimits';
 import { credentialOriginProblem, isCredentialSafeOriginString } from '../../../shared/remotePairInput';
 import { REMOTE_UPLOAD_LIMITS, type RemoteSendResult, type RemoteWriteResult } from '../../../shared/remoteUpload';
@@ -874,6 +878,145 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
       }
     }));
 
+  ipcMain.removeHandler(IPC.SSH_FS_READ_DIR);
+  ipcMain.handle(IPC.SSH_FS_READ_DIR, wrapHandler(IPC.SSH_FS_READ_DIR,
+    async (
+      _e: IpcMainInvokeEvent,
+      target: unknown,
+      dir: unknown,
+      port?: unknown,
+    ): Promise<
+      { ok: true; listing: RemoteFsListing } | { ok: false; error: string; reason?: RemoteErrorReason }
+    > => {
+      const safeTarget = assertString(target, 'target');
+      const safeDir = assertString(dir, 'dir');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      try {
+        const listing = await sshReadDir(safeTarget, safeDir, sshPort ? { port: sshPort } : undefined);
+        return { ok: true, listing };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'ssh read dir failed' };
+      }
+    }));
+
+  ipcMain.removeHandler(IPC.SSH_PREPARE_OSC7);
+  ipcMain.handle(IPC.SSH_PREPARE_OSC7, wrapHandler(IPC.SSH_PREPARE_OSC7,
+    async (_e: IpcMainInvokeEvent, target: unknown, port?: unknown, verbs?: unknown): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const safeTarget = assertString(target, 'target');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      const verbList = Array.isArray(verbs) ? verbs.map((v) => sanitizeVerb(v)).filter((v): v is string => !!v) : undefined;
+      try {
+        await sshEnsureOsc7Rc(safeTarget, { ...(sshPort ? { port: sshPort } : {}), ...(verbList ? { verbs: verbList } : {}) });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'ssh prepare failed' };
+      }
+    }));
+
+  ipcMain.removeHandler(IPC.SSH_FS_READ_FILE);
+  ipcMain.handle(IPC.SSH_FS_READ_FILE, wrapHandler(IPC.SSH_FS_READ_FILE,
+    async (
+      _e: IpcMainInvokeEvent,
+      target: unknown,
+      file: unknown,
+      port?: unknown,
+    ): Promise<{ ok: true; content: string } | { ok: false; error: string }> => {
+      const safeTarget = assertString(target, 'target');
+      const safeFile = assertString(file, 'file');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      try {
+        const content = await sshReadFile(safeTarget, safeFile, sshPort ? { port: sshPort } : undefined);
+        return { ok: true, content };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'ssh read file failed' };
+      }
+    }));
+
+  ipcMain.removeHandler(IPC.SSH_FS_WRITE_FILE);
+  ipcMain.handle(IPC.SSH_FS_WRITE_FILE, wrapHandler(IPC.SSH_FS_WRITE_FILE,
+    async (
+      _e: IpcMainInvokeEvent,
+      target: unknown,
+      file: unknown,
+      content: unknown,
+      port?: unknown,
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const safeTarget = assertString(target, 'target');
+      const safeFile = assertString(file, 'file');
+      const safeContent = typeof content === 'string' ? content : assertString(content, 'content');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      try {
+        await sshWriteFile(safeTarget, safeFile, safeContent, sshPort ? { port: sshPort } : undefined);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'ssh write file failed' };
+      }
+    }));
+
+  ipcMain.removeHandler(IPC.SSH_EDIT_WATCHER_START);
+  ipcMain.handle(IPC.SSH_EDIT_WATCHER_START, wrapHandler(IPC.SSH_EDIT_WATCHER_START,
+    (_e: IpcMainInvokeEvent, target: unknown, port?: unknown): { ok: true } => {
+      const safeTarget = assertString(target, 'target');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      startEditWatcher(safeTarget, sshPort);
+      return { ok: true };
+    }));
+
+  ipcMain.removeHandler(IPC.SSH_EDIT_WATCHER_STOP);
+  ipcMain.handle(IPC.SSH_EDIT_WATCHER_STOP, wrapHandler(IPC.SSH_EDIT_WATCHER_STOP,
+    (_e: IpcMainInvokeEvent, target: unknown, port?: unknown): { ok: true } => {
+      const safeTarget = assertString(target, 'target');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      stopEditWatcher(safeTarget, sshPort);
+      return { ok: true };
+    }));
+
+  ipcMain.removeHandler(IPC.SSH_OPEN_EXTERNAL);
+  ipcMain.handle(IPC.SSH_OPEN_EXTERNAL, wrapHandler(IPC.SSH_OPEN_EXTERNAL,
+    async (
+      _e: IpcMainInvokeEvent,
+      target: unknown,
+      file: unknown,
+      port?: unknown,
+      launcher?: unknown,
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const safeTarget = assertString(target, 'target');
+      const safeFile = assertString(file, 'file');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      // 'system' | 'vscode' | 'exec:<path>' — anything else degrades to system.
+      const rawLauncher = typeof launcher === 'string' ? launcher.trim() : 'system';
+      const launch = rawLauncher === 'vscode' || /^exec:.{1,512}$/.test(rawLauncher) ? rawLauncher : 'system';
+      try {
+        const res = await openExternalEdit(safeTarget, safeFile, sshPort, launch);
+        return res.ok ? { ok: true } : { ok: false, error: res.error ?? 'external edit failed' };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'external edit failed' };
+      }
+    }));
+
+  ipcMain.removeHandler(IPC.SSH_CODE_SERVER);
+  ipcMain.handle(IPC.SSH_CODE_SERVER, wrapHandler(IPC.SSH_CODE_SERVER,
+    async (
+      _e: IpcMainInvokeEvent,
+      target: unknown,
+      port?: unknown,
+      stop?: unknown,
+      install?: unknown,
+    ): Promise<{ ok: true; url?: string; password?: string } | { ok: false; error: string }> => {
+      const safeTarget = assertString(target, 'target');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      if (stop === true) {
+        stopCodeServer(safeTarget, sshPort);
+        return { ok: true };
+      }
+      try {
+        const res = await startCodeServer(safeTarget, sshPort, { install: install === true });
+        return res.ok ? { ok: true, url: res.url, password: res.password } : { ok: false, error: res.error };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'code-server failed' };
+      }
+    }));
+
   ipcMain.removeHandler(IPC.REMOTE_WORKSPACE_CREATE);
   ipcMain.handle(IPC.REMOTE_WORKSPACE_CREATE, wrapHandler(IPC.REMOTE_WORKSPACE_CREATE,
     async (
@@ -1399,6 +1542,17 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
     ipcMain.removeHandler(IPC.REMOTE_HOSTS_STATUS);
     ipcMain.removeHandler(IPC.REMOTE_WORKSPACES_LIST);
     ipcMain.removeHandler(IPC.REMOTE_FS_READ_DIR);
+    ipcMain.removeHandler(IPC.SSH_FS_READ_DIR);
+    ipcMain.removeHandler(IPC.SSH_FS_READ_FILE);
+    ipcMain.removeHandler(IPC.SSH_FS_WRITE_FILE);
+    ipcMain.removeHandler(IPC.SSH_PREPARE_OSC7);
+    ipcMain.removeHandler(IPC.SSH_EDIT_WATCHER_START);
+    ipcMain.removeHandler(IPC.SSH_EDIT_WATCHER_STOP);
+    ipcMain.removeHandler(IPC.SSH_OPEN_EXTERNAL);
+    ipcMain.removeHandler(IPC.SSH_CODE_SERVER);
+    stopAllEditWatchers();
+    stopAllExternalEdits();
+    stopAllCodeServers();
     ipcMain.removeHandler(IPC.REMOTE_WORKSPACE_CREATE);
     ipcMain.removeHandler(IPC.REMOTE_SESSION_CLOSE);
     ipcMain.removeHandler(IPC.REMOTE_ATTACHMENTS_LIST);

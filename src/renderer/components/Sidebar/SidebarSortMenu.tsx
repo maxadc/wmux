@@ -6,10 +6,12 @@ import Popover from '../ui/Popover';
 import { IconCheck, IconSort } from '../icons';
 import { FOCUS_RING } from '../focusRing';
 
-const MODES: { value: SidebarSortMode; labelKey: 'settings.sidebarSortAttention' | 'settings.sidebarSortManual' | 'settings.sidebarSortRecent' }[] = [
+const MODES: { value: SidebarSortMode; labelKey: 'settings.sidebarSortAttention' | 'settings.sidebarSortManual' | 'settings.sidebarSortRecent' | 'settings.sidebarSortNameAsc' | 'settings.sidebarSortNameDesc' }[] = [
   { value: 'attention', labelKey: 'settings.sidebarSortAttention' },
   { value: 'manual', labelKey: 'settings.sidebarSortManual' },
   { value: 'recent', labelKey: 'settings.sidebarSortRecent' },
+  { value: 'name-asc', labelKey: 'settings.sidebarSortNameAsc' },
+  { value: 'name-desc', labelKey: 'settings.sidebarSortNameDesc' },
 ];
 
 /**

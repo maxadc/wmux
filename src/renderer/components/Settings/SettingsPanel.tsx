@@ -4000,6 +4000,10 @@ function TabAppearance() {
   const sidebarPosition = useStore((s) => s.sidebarPosition);
   const sidebarSortMode = useStore((s) => s.sidebarSortMode);
   const setSidebarSortMode = useStore((s) => s.setSidebarSortMode);
+  const sshEditExternal = useStore((s) => s.sshEditExternal);
+  const setSshEditExternal = useStore((s) => s.setSshEditExternal);
+  const sshEditVerbs = useStore((s) => s.sshEditVerbs);
+  const setSshEditVerbs = useStore((s) => s.setSshEditVerbs);
   const sidebarShowExplorerButton = useStore((s) => s.sidebarShowExplorerButton);
   const setSidebarShowExplorerButton = useStore((s) => s.setSidebarShowExplorerButton);
   const sidebarShowCopyInfoButton = useStore((s) => s.sidebarShowCopyInfoButton);
@@ -4230,7 +4234,40 @@ function TabAppearance() {
               { value: 'attention', label: t('settings.sidebarSortAttention') },
               { value: 'manual', label: t('settings.sidebarSortManual') },
               { value: 'recent', label: t('settings.sidebarSortRecent') },
+              { value: 'name-asc', label: t('settings.sidebarSortNameAsc') },
+              { value: 'name-desc', label: t('settings.sidebarSortNameDesc') },
             ]}
+          />
+        </SettingRow>
+        {/* Global remote-edit settings (not per workspace): the default `code`
+            verb's editor, and the custom verb → action map. */}
+        <SettingRow
+          id="ssheditexternal"
+          label={t('settings.sshEditExternal')}
+          description={t('settings.sshEditExternalDesc')}
+        >
+          <Checkbox checked={sshEditExternal} onCheckedChange={setSshEditExternal} />
+        </SettingRow>
+        <SettingRow
+          id="ssheditverbs"
+          label={t('settings.sshEditVerbs')}
+          description={t('settings.sshEditVerbsDesc')}
+          layout="stacked"
+        >
+          <textarea
+            className="w-full text-[12px] font-mono rounded-[6px] border border-[color-mix(in_srgb,var(--text-main)_14%,transparent)] bg-[var(--bg-base)] text-[var(--text-main)] px-2 py-1.5 outline-none focus-visible:border-[color-mix(in_srgb,var(--text-main)_30%,transparent)]"
+            rows={5}
+            spellCheck={false}
+            placeholder={'we=builtin\ncode=vscode\nedie=system\nopen=chooser\nfff=exec:D:\\Tools\\edit.exe'}
+            value={Object.entries(sshEditVerbs).map(([k, v]) => `${k}=${v}`).join('\n')}
+            onChange={(e) => {
+              const map: Record<string, string> = {};
+              for (const line of e.target.value.split('\n')) {
+                const m = line.trim().match(/^([A-Za-z0-9_-]{1,32})\s*=\s*(builtin|system|vscode|chooser|exec:.+)$/);
+                if (m) map[m[1]] = m[2];
+              }
+              setSshEditVerbs(map);
+            }}
           />
         </SettingRow>
         <SettingRow id="sidebarexplorerbutton" label={t(explorerButtonLabelKey)} description={t('settings.sidebarShowExplorerButtonDesc')}>

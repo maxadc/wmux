@@ -7,6 +7,7 @@ import { commandLauncherStem } from '../../shared/fanoutPreset';
 import { isLinuxCwd } from '../../shared/wslTarget';
 import { wslShareToLinux } from '../../shared/wslPaths';
 import { isWslShellPath } from '../../shared/wslDistro';
+import { isSshLaunchCommand, withSshInitialDir } from '../../shared/sshLaunch';
 
 export interface PtyCreateOptions {
   /** A role binding's wmux MCP tool level; main splices the flags into
@@ -66,6 +67,9 @@ export interface PtyCreateOptions {
    * spawned as the executable — preserves shell-allowlist + quoting behavior).
    */
   initialCommand?: string;
+  /** Fork: line typed again by the daemon after a restart recovery recreates
+   *  this session (plain SSH terminals re-run their ssh command). */
+  replayCommand?: string;
   /** The pane runs its agents inside the worker fence (main/agents/
    *  paneFence.ts): a claude launch starts fenced or not at all. */
   workerFence?: boolean;
@@ -225,7 +229,9 @@ export function withWorkspaceProfile<T extends PtyCreateOptions>(
     next.env = { ...profile.env, ...(options.env ?? {}) };
   }
   if (profile.defaultPaneCommand && next.initialCommand === undefined) {
-    next.initialCommand = profile.defaultPaneCommand;
+    next.initialCommand = profile.sshTarget && isSshLaunchCommand(profile.defaultPaneCommand)
+      ? withSshInitialDir(profile.defaultPaneCommand, profile.sshInitialDir)
+      : profile.defaultPaneCommand;
   }
   // New panes start in the worker fence; a caller that says otherwise (a
   // tab restarted with its own switch) wins.

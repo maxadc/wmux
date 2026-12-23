@@ -35,7 +35,7 @@ export interface SurfaceSlice {
    * callers are unchanged. */
   /** `opts.workerFence`: the tab's worker fence switch; absent = the
    *  workspace profile's `fenceAgents`, which the create carried too. */
-  addSurface: (paneId: string, ptyId: string, shell: string, cwd: string, workspaceId?: string, opts?: { workerFence?: boolean; afterSurfaceId?: string }) => void;
+  addSurface: (paneId: string, ptyId: string, shell: string, cwd: string, workspaceId?: string, opts?: { workerFence?: boolean; afterSurfaceId?: string; sshTarget?: string; sshPort?: number }) => void;
   /** The tab's worker fence switch (applies to its next agent launch). */
   setSurfaceWorkerFence: (surfaceId: string, on: boolean) => void;
   /** Per pty, not persisted: the switch moved under a running agent
@@ -60,7 +60,7 @@ export interface SurfaceSlice {
    *  scrolls the viewer to that line. The path is normalised first, so the same
    *  file spelled two ways (`\\wsl.localhost` vs `\\wsl$`, `/` vs `\`, drive
    *  case) reuses one tab. */
-  addEditorSurface: (paneId: string, filePath: string, opts?: { workspaceId?: string; line?: number; sourceSurfaceId?: string }) => void;
+  addEditorSurface: (paneId: string, filePath: string, opts?: { workspaceId?: string; line?: number; sourceSurfaceId?: string; sshTarget?: string; sshPort?: number }) => void;
   /** #2150 — read-only image/PDF tab in the pane's work area. Same rules as
    *  addEditorSurface: one tab per file per pane, never in a shadow workspace. */
   addPreviewSurface: (paneId: string, filePath: string, opts?: { workspaceId?: string; sourceSurfaceId?: string }) => void;
@@ -207,6 +207,11 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
       if (!pane) return;
       const surface = createSurface(ptyId, shell, cwd);
       if (opts?.workerFence ?? ws.profile?.fenceAgents === true) surface.workerFence = true;
+      if (opts?.sshTarget) {
+        surface.sshTarget = opts.sshTarget;
+        surface.title = opts.sshTarget;
+        if (opts.sshPort) surface.sshPort = opts.sshPort;
+      }
       insertSurfaceAfter(pane, surface, opts?.afterSurfaceId);
       activateSurface(pane, surface.id);
     });
@@ -300,6 +305,9 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
       surfaceType: 'editor',
       editorFilePath: filePath,
       ...(line !== undefined && { editorLine: line }),
+      // Plain-SSH editor tab: the file lives on that target, read/written over
+      // the ssh fs channel instead of the local disk.
+      ...(opts?.sshTarget && { sshTarget: opts.sshTarget, ...(opts.sshPort ? { sshPort: opts.sshPort } : {}) }),
     };
     pane.surfaces.push(surface);
     activateSurface(pane, surface.id, opts?.sourceSurfaceId);

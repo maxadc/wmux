@@ -26,7 +26,7 @@ import { moveRefusalMessage, requestMoveSurface } from '../../utils/moveSurface'
 import PaneDragGrip from './PaneDragGrip';
 import { FOCUS_RING } from '../focusRing';
 import { HIT_TARGET_24 } from '../hitArea';
-import { IconSplitRight, IconSplitDown, IconBrowser, IconExternalLink, IconEyeOff, IconPencil, IconGrid, IconComputer, IconLock, IconBellOff, IconBell, IconCornerUpLeft, IconHash, IconRobot } from '../icons';
+import { IconSplitRight, IconSplitDown, IconBrowser, IconExternalLink, IconEyeOff, IconPencil, IconGrid, IconComputer, IconLock, IconBellOff, IconBell, IconCornerUpLeft, IconHash, IconRobot, IconX } from '../icons';
 import { isPrivateBrowserSurface } from '../../../shared/privateBrowser';
 import { BrowserAgentTabMark } from '../Browser/BrowserAgentControls';
 import { LOCAL_PC_ID, isShadowWorkspaceId } from '../../../shared/pcRail';
@@ -123,7 +123,10 @@ const NO_MOVE_TO_PANE_ROWS: ReadonlyArray<string | null> = [];
 // 'new-remote' + the split-remote pair: a shadow's host is the window itself —
 // split-right already mints on it without a host picker, and the modal's picker
 // would only re-ask what the window already answers.
-const HIDDEN_ON_SHADOW: ReadonlySet<string> = new Set(['move-tab-right', 'move-tab-down', MOVE_TAB_TO_PANE_KEY, 'new-remote', 'split-right-remote', 'split-down-remote', 'mute-notifications', 'share-remote-pane', PANE_CONTINUE_IN_AGENT_KEY, 'worker-fence', 'hand-to-bot']);
+// Shadow workspaces keep the tab-move verbs: their tabs move between the
+// shadow's own panes like local ones (owner request 2026-12-15). Host-side
+// verbs (new remote session, split-remote, share, fence…) stay hidden.
+const HIDDEN_ON_SHADOW: ReadonlySet<string> = new Set(['new-remote', 'split-right-remote', 'split-down-remote', 'mute-notifications', 'share-remote-pane', PANE_CONTINUE_IN_AGENT_KEY, 'worker-fence', 'hand-to-bot', 'new-ssh-terminal']);
 
 /** Rendered width (px) of the COLLAPSED cluster: the ⋮ trigger alone, which
  *  opens the same actions as a vertical menu. Same outer box as the full
@@ -422,6 +425,9 @@ interface SurfaceTabsProps {
   onSplitHorizontalRemote?: () => void;
   /** #1140 — split this pane stacked into a fresh remote-terminal pane. */
   onSplitVerticalRemote?: () => void;
+  /** Open a plain SSH terminal (no remote wmux) in this pane. */
+  onAddSshTerminal?: () => void;
+  onOpenCodeServer?: () => void;
   /**
    * How the pane-action cluster renders. Pane.tsx owns this because it is the
    * Settings toggle AND the width check — the cluster is fixed-width and
@@ -453,6 +459,8 @@ export default function SurfaceTabs({
   onAddBrowser,
   onAddPrivateBrowser,
   onAddRemote,
+  onAddSshTerminal,
+  onOpenCodeServer,
   onSplitHorizontalRemote,
   onSplitVerticalRemote,
   actionsMode,
@@ -979,7 +987,45 @@ export default function SurfaceTabs({
       };
     });
   }, [menu, menuTabSurfaceId, menuTabSurfaceType, moveToPaneOthers, moveToPaneRows, workspace, t, locale]);
+  // The three close verbs around the menu's tab (the right-clicked one, else
+  // the active one): left side, the tab itself, right side — owner request
+  // 2026-12-15. Closing cascades through Pane.handleCloseSurface, so the last
+  // tab still tears the pane down.
+  const closeTabsRelative = useCallback((side: 'left' | 'self' | 'right') => {
+    const idx = menuTabSurface
+      ? surfaces.findIndex((s) => s.id === menuTabSurface.id)
+      : surfaces.findIndex((s) => s.id === activeSurfaceId);
+    if (idx < 0) return;
+    const ids = side === 'self'
+      ? [surfaces[idx].id]
+      : side === 'left' ? surfaces.slice(0, idx).map((s) => s.id) : surfaces.slice(idx + 1).map((s) => s.id);
+    for (const id of ids) onClose(id);
+  }, [surfaces, menuTabSurface, activeSurfaceId, onClose]);
+  const menuIdx = surfaces.findIndex((s) => s.id === (menuTabSurface?.id ?? activeSurfaceId));
+
   const menuItems: PaneActionItem[] = useMemo(() => [
+    ...(surfaces.length > 1 ? [
+      {
+        key: 'close-left-tabs',
+        label: t('pane.closeLeftTabs'),
+        icon: <IconX size={14} />,
+        disabled: menuIdx <= 0,
+        onSelect: () => closeTabsRelative('left'),
+      },
+      {
+        key: 'close-this-tab',
+        label: t('pane.closeThisTab'),
+        icon: <IconX size={14} />,
+        onSelect: () => closeTabsRelative('self'),
+      },
+      {
+        key: 'close-right-tabs',
+        label: t('pane.closeRightTabs'),
+        icon: <IconX size={14} />,
+        disabled: menuIdx < 0 || menuIdx >= surfaces.length - 1,
+        onSelect: () => closeTabsRelative('right'),
+      },
+    ] : []),
     {
       key: 'split-right',
       label: t('pane.splitRight'),
@@ -1014,6 +1060,18 @@ export default function SurfaceTabs({
       label: t('pane.newRemote'),
       icon: <IconExternalLink size={14} />,
       onSelect: onAddRemote,
+    }] : []),
+    ...(onAddSshTerminal ? [{
+      key: 'new-ssh-terminal',
+      label: t('pane.newSshTerminal'),
+      icon: <IconExternalLink size={14} />,
+      onSelect: onAddSshTerminal,
+    }] : []),
+    ...(onOpenCodeServer ? [{
+      key: 'open-code-server',
+      label: t('pane.openCodeServer'),
+      icon: <IconExternalLink size={14} />,
+      onSelect: onOpenCodeServer,
     }] : []),
     ...(onSplitHorizontalRemote ? [{
       key: 'split-right-remote',
@@ -1097,11 +1155,12 @@ export default function SurfaceTabs({
       onSelect: () => { useStore.getState().snapToLayoutTemplate(tmpl.id); },
     })),
   ].filter((item) => !shadow || !(HIDDEN_ON_SHADOW.has(item.key) || item.key.startsWith('snap-'))), [
-    t, onSplitHorizontal, onSplitVertical, moveTabItems, onAddBrowser, newBrowserLabel, onAddPrivateBrowser, chromeProfile.mainItems, browserPolicy.mainItems, onAddRemote,
+    t, onSplitHorizontal, onSplitVertical, moveTabItems, onAddBrowser, newBrowserLabel, onAddPrivateBrowser, chromeProfile.mainItems, browserPolicy.mainItems, onAddRemote, onAddSshTerminal, onOpenCodeServer,
     onSplitHorizontalRemote, onSplitVerticalRemote, startPaneRename,
     menuTabSurface, startRename, canLinkRemote, canShareRemote, sharePeers, paneMuted, togglePaneMuted, continueAccount.mainItems, continueInAgentItems, claudeRewindItems, fenceItems, handItems,
     stashChord, stashDisabled, stashTooltip, stashThisPane, isZoomed, toggleZoom,
     layoutTemplates, shadow, splitRightKey, splitDownKey,
+    surfaces, activeSurfaceId, menuIdx, closeTabsRelative,
   ]);
 
   const commitPaneRename = () => {

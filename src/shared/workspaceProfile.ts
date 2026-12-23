@@ -27,11 +27,13 @@ import {
   WORKSPACE_PROFILE_ENV_VALUE_MAX,
   WORKSPACE_PROFILE_MAX_ENV_ENTRIES,
   WORKSPACE_PROFILE_SHELL_MAX,
+  WORKSPACE_PROFILE_SSH_TARGET_MAX,
   WORKSPACE_PROFILE_STARTUP_CWD_MAX,
   type WorkspaceProfile,
 } from './types';
 import { isSensitiveEnvKey } from './envFilter';
 import { isValidWslDistroName, isWslShellPath } from './wslDistro';
+import { normalizeSshInitialDir, normalizeSshPort } from './sshLaunch';
 
 /** Reserved env-key prefix that a workspace profile may never set. */
 export const RESERVED_ENV_KEY_PREFIX = 'WMUX_';
@@ -173,6 +175,20 @@ export function normalizeProfileWslDistro(shell: string | undefined, input: unkn
 }
 
 /**
+ * Normalize a default SSH target (`user@host`, `host`, optional `-p` separate
+ * not supported here). Mirrors main/remote/sshFs.ts sanitizeTarget: no shell
+ * metacharacters, whitespace, or quotes so it is safe to type into a local
+ * shell as a single argument.
+ */
+export function normalizeSshTarget(input: unknown): string | undefined {
+  if (typeof input !== 'string') return undefined;
+  const trimmed = input.trim();
+  if (trimmed.length === 0 || trimmed.length > WORKSPACE_PROFILE_SSH_TARGET_MAX) return undefined;
+  if (/[\s"'`;&|><$(){}\\]/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+/**
  * Build a clean WorkspaceProfile from untrusted input, or `undefined` when the
  * result would be empty. `env` is omitted when it has no valid entries so an
  * empty profile never persists as `{ env: {} }`.
@@ -182,13 +198,16 @@ export function normalizeWorkspaceProfile(
   opts: { dropSecretKeys?: boolean } = {},
 ): WorkspaceProfile | undefined {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
-  const src = input as { env?: unknown; defaultPaneCommand?: unknown; startupCwd?: unknown; fenceAgents?: unknown; shell?: unknown; wslDistro?: unknown };
+  const src = input as { env?: unknown; defaultPaneCommand?: unknown; startupCwd?: unknown; fenceAgents?: unknown; shell?: unknown; wslDistro?: unknown; sshTarget?: unknown; sshInitialDir?: unknown; sshPort?: unknown; sshEditExternal?: unknown; sshEditVerbs?: unknown };
 
   const env = normalizeEnv(src.env, opts.dropSecretKeys ?? false);
   const command = normalizeCommand(src.defaultPaneCommand);
   const startupCwd = normalizeStartupCwd(src.startupCwd);
   const shell = normalizeShell(src.shell);
   const wslDistro = normalizeProfileWslDistro(shell, src.wslDistro);
+  const sshTarget = normalizeSshTarget(src.sshTarget);
+  const sshInitialDir = normalizeSshInitialDir(src.sshInitialDir);
+  const sshPort = normalizeSshPort(src.sshPort);
 
   const profile: WorkspaceProfile = {};
   if (Object.keys(env).length > 0) profile.env = env;
@@ -198,9 +217,44 @@ export function normalizeWorkspaceProfile(
   if (src.fenceAgents === true) profile.fenceAgents = true;
   if (shell !== undefined) profile.shell = shell;
   if (wslDistro !== undefined) profile.wslDistro = wslDistro;
+  if (sshTarget !== undefined) profile.sshTarget = sshTarget;
+  if (sshInitialDir !== undefined) profile.sshInitialDir = sshInitialDir;
+  if (sshPort !== undefined) profile.sshPort = sshPort;
+  // Only a literal true switches `code` to the external editor.
+  if (src.sshEditExternal === true) profile.sshEditExternal = true;
+  // Verb → action map for extra remote edit-request commands.
+  const verbs = normalizeSshEditVerbs(src.sshEditVerbs);
+  if (verbs !== undefined) profile.sshEditVerbs = verbs;
 
-  if (profile.env === undefined && profile.defaultPaneCommand === undefined && profile.startupCwd === undefined && profile.fenceAgents === undefined && profile.shell === undefined) {
+  if (profile.env === undefined && profile.defaultPaneCommand === undefined && profile.startupCwd === undefined && profile.fenceAgents === undefined && profile.shell === undefined && profile.wslDistro === undefined && profile.sshTarget === undefined && profile.sshInitialDir === undefined && profile.sshPort === undefined && profile.sshEditExternal === undefined && profile.sshEditVerbs === undefined) {
     return undefined;
   }
   return profile;
+}
+
+const SSH_EDIT_ACTIONS = new Set(['builtin', 'system', 'vscode', 'chooser']);
+const SSH_EDIT_VERBS_MAX = 16;
+export type VerbAction = 'builtin' | 'system' | 'vscode' | 'chooser' | `exec:${string}`;
+
+/** Keep only safe verb keys (alnum/_/-, ≤32 chars) and known actions or
+ *  `exec:<path>` values, ≤16 entries. */
+export function normalizeSshEditVerbs(input: unknown): Record<string, VerbAction> | undefined {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const out: Record<string, VerbAction> = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(key)) continue;
+    if (typeof v !== 'string') continue;
+    const value = v.trim();
+    if (SSH_EDIT_ACTIONS.has(value)) {
+      out[key] = value as VerbAction;
+    } else if (/^exec:.{1,512}$/.test(value) && !/[\r\n]/.test(value)) {
+      out[key] = value as `exec:${string}`;
+    } else {
+      continue;
+    }
+    if (++n >= SSH_EDIT_VERBS_MAX) break;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }

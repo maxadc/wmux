@@ -425,6 +425,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     }
     if (!useStore.getState().terminalTextDropDragActive) return;
     if (!e.dataTransfer.types.includes('text/plain')) return;
+    console.log(`[tabmove] term-over pty=${ptyId} win-active=${ownerWorkspaceId ?? ''}`);
     // #3547 — a dragged tab over the pane body's edge band splits the pane
     // (Pane's capture handler claims it first); this terminal stands down there
     // even when the split is refused, so the tag is typed only in the center.

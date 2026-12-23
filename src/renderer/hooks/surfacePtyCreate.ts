@@ -21,6 +21,7 @@ import { withPaneShellThen } from '../utils/paneShell';
 import { isTerminalSurfaceType } from '../components/Pane/surfaceKinds';
 import { attachForWrite } from './useTerminal';
 import { noticeMissingCwd } from './missingCwdNotice';
+import { buildSshLaunchCommand, isSshLaunchCommand, parseSshPort, withSshInitialDir } from '../../shared/sshLaunch';
 
 export interface SurfacePtyCreated {
   id: string;
@@ -41,6 +42,28 @@ export function surfaceHoldsPty(surfaceId: string, ptyId: string | undefined): b
     }
   }
   return false;
+}
+
+/** A tab's SSH target (Surface.sshTarget), when the pane is an SSH terminal. */
+export function surfaceSshTarget(surfaceId: string): string | undefined {
+  for (const ws of useStore.getState().workspaces) {
+    for (const leaf of getWorkspaceLeafPanes(ws)) {
+      const surface = leaf.surfaces.find((s) => s.id === surfaceId);
+      if (surface) return surface.sshTarget || undefined;
+    }
+  }
+  return undefined;
+}
+
+/** A tab's SSH port (Surface.sshPort), when the pane is an SSH terminal. */
+export function surfaceSshPort(surfaceId: string): number | undefined {
+  for (const ws of useStore.getState().workspaces) {
+    for (const leaf of getWorkspaceLeafPanes(ws)) {
+      const surface = leaf.surfaces.find((s) => s.id === surfaceId);
+      if (surface) return surface.sshPort || undefined;
+    }
+  }
+  return undefined;
 }
 
 /** A tab's worker fence switch (Surface.workerFence); undefined when the
@@ -83,6 +106,22 @@ export function surfaceCreate(
   // Owning workspace's profile (env + startup command) for this new pane.
   const profile = useStore.getState().workspaces.find((w) => w.id === workspaceId)?.profile;
   const fenceSwitch = surfaceId ? surfaceWorkerFence(surfaceId) : undefined;
+  // A restored / respawned SSH terminal must come back as SSH — the one-shot
+  // line typed at creation is gone. Re-run the same ssh launch on every PTY
+  // spawn for a surface that carries sshTarget (owner ask 2026-12-21).
+  const sshTarget = surfaceId ? surfaceSshTarget(surfaceId) : undefined;
+  const sshPort = sshTarget ? (surfaceSshPort(surfaceId!) ?? profile?.sshPort ?? parseSshPort(profile?.defaultPaneCommand)) : undefined;
+  const sshLaunchCommand = sshTarget
+    ? buildSshLaunchCommand(sshTarget, profile?.sshInitialDir, sshPort)
+    : undefined;
+  // Workspace-profile driven SSH panes (startup command mentions ssh + a
+  // default target) get their launch line replayed on daemon recovery too.
+  const profileSshLaunch = profile?.sshTarget
+    && typeof profile.defaultPaneCommand === 'string'
+    && isSshLaunchCommand(profile.defaultPaneCommand)
+    ? withSshInitialDir(profile.defaultPaneCommand, profile.sshInitialDir)
+    : undefined;
+  const replayCommand = sshLaunchCommand ?? profileSshLaunch;
   // Issue #515: a self-create is a NEW shell for a blank surface — resolve the
   // startup dir with the workspace default OUTRANKING the (possibly stale/home-
   // contaminated) surface.cwd prop, so a dead-session respawn heals back to
@@ -116,6 +155,10 @@ export function surfaceCreate(
           workspaceId,
           surfaceId,
           spawnKind: 'user-shell',
+          // Explicit launch line wins over the profile's defaultPaneCommand
+          // (withWorkspaceProfile fills one only when absent).
+          ...(sshLaunchCommand ? { initialCommand: sshLaunchCommand } : {}),
+          ...(replayCommand ? { replayCommand } : {}),
           // A tab that exists keeps its own worker fence switch over the
           // profile's. An off switch is sent only against a profile that would
           // turn it on, so an unfenced create stays byte-identical.
@@ -123,6 +166,10 @@ export function surfaceCreate(
         }, profile, defaultShell, (shellOptions) => {
           // Logged with the shell the resolver chose, not the surface's label.
           console.log(`[Terminal] self-create PTY: shell=${shellOptions.shell ?? '(default)'}${shellOptions.wslDistro ? ` distro=${shellOptions.wslDistro}` : ''}, cwd=${requestedCwd ?? '(home)'} source=${cwdSource} surfaceCwd=${cwd ?? '-'} cols=${cols}, rows=${rows}, ws=${workspaceId}, surface=${surfaceId ?? '-'}`);
+          if (sshTarget) {
+            const verbs = ['code', ...Object.keys(useStore.getState().sshEditVerbs ?? {})];
+            void (window.electronAPI as { remote?: { prepareSshOsc7?: (target: string, port?: number, verbs?: string[]) => Promise<unknown> } } | undefined)?.remote?.prepareSshOsc7?.(sshTarget, sshPort, verbs).catch(() => undefined);
+          }
           return window.electronAPI.pty.create(withWorkspaceProfile(shellOptions, profile));
         }),
       );

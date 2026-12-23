@@ -77,6 +77,18 @@ export default function RailMoreMenu() {
       onSelect: () => useStore.getState().openSettingsTab('shortcuts'),
     },
     {
+      key: 'quit',
+      label: t('statusBar.quit.keep'),
+      icon: <Icon size={13}><path d="M6 1.5v4.5" /><path d="M2.8 3.2a4.5 4.5 0 1 0 6.4 0" /></Icon>,
+      onSelect: () => { void window.electronAPI?.app?.quit('detach'); },
+    },
+    {
+      key: 'quit-all',
+      label: t('statusBar.quit.shutdown'),
+      icon: <Icon size={13}><path d="M6 1.5v4.5" /><path d="M2.8 3.2a4.5 4.5 0 1 0 6.4 0" /></Icon>,
+      onSelect: () => { void window.electronAPI?.app?.quit('shutdown'); },
+    },
+    {
       key: 'check-updates',
       label: t('settings.checkUpdate'),
       icon: <IconRefresh size={13} />,

@@ -105,6 +105,8 @@ export default function WorkspaceProfileModal({ workspace, onClose }: WorkspaceP
   const setWorkspaceProfile = useStore((s) => s.setWorkspaceProfile);
   const [rows, setRows] = useState<EnvRow[]>(() => rowsFromProfile(workspace));
   const [command, setCommand] = useState<string>(workspace.profile?.defaultPaneCommand ?? '');
+  const [sshTarget, setSshTarget] = useState<string>(workspace.profile?.sshTarget ?? '');
+  const [sshInitialDir, setSshInitialDir] = useState<string>(workspace.profile?.sshInitialDir ?? '');
   const [startupCwd, setStartupCwd] = useState<string>(workspace.profile?.startupCwd ?? '');
   const [fenceAgents, setFenceAgents] = useState<boolean>(workspace.profile?.fenceAgents === true);
   const savedShell = useMemo(
@@ -175,11 +177,11 @@ export default function WorkspaceProfileModal({ workspace, onClose }: WorkspaceP
     // setWorkspaceProfile normalizes (drops invalid/reserved AND secret-named
     // keys, collapses an empty profile to undefined) — it is the single
     // enforcing boundary, so we just hand it the raw rows.
-    setWorkspaceProfile(workspace.id, { env, defaultPaneCommand: command, startupCwd, ...(fenceAgents && !fenceUnavailable ? { fenceAgents: true } : {}), ...parseShellKey(shellChoice) });
+    setWorkspaceProfile(workspace.id, { env, defaultPaneCommand: command, startupCwd, ...(sshTarget.trim() ? { sshTarget: sshTarget.trim() } : {}), ...(sshInitialDir.trim() ? { sshInitialDir: sshInitialDir.trim() } : {}), ...(fenceAgents && !fenceUnavailable ? { fenceAgents: true } : {}), ...parseShellKey(shellChoice) });
     // A shell installed since the last create's read is judged afresh.
     forgetShellCatalog();
     onClose();
-  }, [rows, command, startupCwd, fenceAgents, fenceUnavailable, shellChoice, setWorkspaceProfile, workspace.id, onClose]);
+  }, [rows, command, sshTarget, sshInitialDir, startupCwd, fenceAgents, fenceUnavailable, shellChoice, setWorkspaceProfile, workspace.id, onClose]);
 
   // A key is flagged invalid (red, dropped on save) when non-empty but not a
   // valid, non-reserved name.
@@ -289,6 +291,42 @@ export default function WorkspaceProfileModal({ workspace, onClose }: WorkspaceP
             value={command}
             spellCheck={false}
             onChange={(e) => setCommand(e.target.value)}
+          />
+        </Field>
+
+        {/* Default SSH target for "New SSH terminal…" in this workspace. */}
+        <Field
+          label={t('workspaceProfile.sshTargetHeading')}
+          description={t('workspaceProfile.sshTargetHint')}
+          layout="stacked"
+        >
+          <Input
+            className="w-full text-[12px] font-mono"
+            placeholder={t('workspaceProfile.sshTargetPlaceholder')}
+            value={sshTarget}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            onChange={(e) => setSshTarget(e.target.value)}
+            data-workspace-ssh-target
+          />
+        </Field>
+
+        {/* Initial remote directory for SSH terminals in this workspace. */}
+        <Field
+          label={t('workspaceProfile.sshInitialDirHeading')}
+          description={t('workspaceProfile.sshInitialDirHint')}
+          layout="stacked"
+        >
+          <Input
+            className="w-full text-[12px] font-mono"
+            placeholder={t('workspaceProfile.sshInitialDirPlaceholder')}
+            value={sshInitialDir}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            onChange={(e) => setSshInitialDir(e.target.value)}
+            data-workspace-ssh-initial-dir
           />
         </Field>
 

@@ -39,12 +39,20 @@ export interface CreateTerminalSurfaceDeps {
   defaultShell: string;
   ipcInvoke: <T>(call: () => Promise<T>) => Promise<IpcResult<T>>;
   ptyCreate: (options: PtyCreateOptions) => Promise<{ id: string; cwd?: string }>;
-  addSurface: (paneId: string, ptyId: string, shell: string, cwd: string, workspaceId?: string, opts?: { afterSurfaceId?: string }) => void;
+  addSurface: (paneId: string, ptyId: string, shell: string, cwd: string, workspaceId?: string, opts?: { afterSurfaceId?: string; sshTarget?: string; sshPort?: number }) => void;
   /** Start the shell in THIS directory (the current pane's own cwd) instead of
    *  the startup default — the header's + button asks for it. */
   cwdOverride?: string;
   /** Insert the new tab right after this surface instead of appending. */
   afterSurfaceId?: string;
+  /** Run this command in the new shell (e.g. an ssh session). */
+  initialCommand?: string;
+  /** Mark the surface as a plain SSH terminal to this target. */
+  sshTarget?: string;
+  /** Optional SSH port for sshTarget. */
+  sshPort?: number;
+  /** Tab title override (defaults to "Terminal"). */
+  title?: string;
 }
 
 /**
@@ -74,6 +82,10 @@ export async function createTerminalSurface(deps: CreateTerminalSurfaceDeps): Pr
     workspaceId: workspace.id,
     cwd,
     spawnKind: 'user-shell',
+    ...(deps.initialCommand ? { initialCommand: deps.initialCommand } : {}),
+    // An SSH launch line is replayed by the daemon when it recovers this
+    // session after a restart, so the tab comes back connected.
+    ...(deps.sshTarget && deps.initialCommand ? { replayCommand: deps.initialCommand } : {}),
   };
   // Created in the same tick unless the workspace names a shell to check.
   const result = await deps.ipcInvoke(() => withPaneShellThen(base, workspace.profile, deps.defaultShell,
@@ -82,6 +94,13 @@ export async function createTerminalSurface(deps: CreateTerminalSurfaceDeps): Pr
   // 5 — on success adopt the real spawned cwd; nothing to do on failure
   // (ipcInvoke already surfaced the toast).
   if (result.ok) {
-    deps.addSurface(deps.paneId, result.data.id, 'Terminal', result.data.cwd || '', workspace.id, deps.afterSurfaceId ? { afterSurfaceId: deps.afterSurfaceId } : undefined);
+    deps.addSurface(
+      deps.paneId,
+      result.data.id,
+      deps.title ?? 'Terminal',
+      result.data.cwd || '',
+      workspace.id,
+      { ...(deps.afterSurfaceId ? { afterSurfaceId: deps.afterSurfaceId } : {}), ...(deps.sshTarget ? { sshTarget: deps.sshTarget } : {}), ...(deps.sshPort ? { sshPort: deps.sshPort } : {}) },
+    );
   }
 }

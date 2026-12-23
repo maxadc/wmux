@@ -214,6 +214,8 @@ type PtyCreateOptions = {
   surfaceId?: string;
   env?: Record<string, string>;
   initialCommand?: string;
+  /** Fork: line the daemon re-types once after restart recovery (plain SSH). */
+  replayCommand?: string;
   /** Env for the typed launch line's command only, never the pane's (launchEnv.ts). */
   launchEnv?: Record<string, string>;
   exec?: string;
@@ -1340,6 +1342,20 @@ export function registerPTYHandlers(
           wslAccountLoginEnvKey: options?.wslAccountLoginEnvKey,
           ...(createSecretEnv ? { secretEnv: createSecretEnv } : {}),
           ...(execCommand !== undefined ? { exec: { command: execCommand } } : {}),
+          ...((() => {
+            const explicit = typeof options?.replayCommand === 'string' && options.replayCommand.trim().length > 0
+              ? options.replayCommand
+              : undefined;
+            // Any pane whose launch line is an ssh client re-runs it after a
+            // daemon recovery, however the pane was created (SSH entry, + tab,
+            // split, workspace profile startup command).
+            const sshLaunch = explicit
+              ?? (typeof options?.initialCommand === 'string'
+                && /(^|[\\/\s"])ssh(\.exe)?(\s|$)/i.test(options.initialCommand)
+                ? options.initialCommand
+                : undefined);
+            return sshLaunch ? { replayCommand: sshLaunch } : {};
+          })()),
           ...(supervisionPolicy !== undefined ? { supervision: supervisionPolicy } : {}),
         }, isWslShell(shell) ? { timeoutMs: WSL_RPC_TIMEOUT_MS } : undefined);
 

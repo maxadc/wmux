@@ -757,6 +757,8 @@ export class DaemonSessionManager extends EventEmitter {
      * runaway-guard 'stopped' survives reboots.
      */
     supervision?: DaemonSessionSupervision;
+    /** Fork: shell line typed once after recovery re-creates this session. */
+    replayCommand?: string;
   }, wsl?: ResolvedWslCwd): PreparedSpawn {
     // Validate session ID to prevent path traversal, injection, or oversized keys
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(params.id)) {
@@ -1121,6 +1123,9 @@ export class DaemonSessionManager extends EventEmitter {
     }
     if (params.exec) {
       meta.exec = { command: params.exec.command };
+    }
+    if (typeof params.replayCommand === 'string' && params.replayCommand.trim().length > 0) {
+      meta.replayCommand = params.replayCommand;
     }
     if (params.handoffFrom) meta.handoffFrom = { ...params.handoffFrom };
     if (params.paneAccount) meta.paneAccount = { vendor: params.paneAccount.vendor };

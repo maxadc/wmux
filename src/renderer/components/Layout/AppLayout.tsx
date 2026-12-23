@@ -495,6 +495,8 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     windowGlassEffective: state.windowGlassEffective ?? undefined,
     sidebarSortMode: state.sidebarSortMode,
     sidebarSortModeChosen: state.sidebarSortModeChosen,
+    sshEditVerbs: state.sshEditVerbs,
+    sshEditExternal: state.sshEditExternal,
     sidebarPinnedIds: state.sidebarPinnedIds,
     sidebarBookmarkedIds: state.sidebarBookmarkedIds,
     // #3069 — the groups; each workspace's membership rides in `...ws` above.

@@ -15,10 +15,20 @@ interface EditorPanelProps {
   line?: number;
   /** Bumped when a link re-targets this open tab, so the same line is shown again. */
   lineSeq?: number;
+  /** Plain-SSH tab: the file lives on this target, read/written over ssh. */
+  sshTarget?: string;
+  /** SSH port for sshTarget. */
+  sshPort?: number;
 }
 
-async function readFileContent(filePath: string): Promise<string | null> {
+async function readFileContent(filePath: string, sshTarget?: string, sshPort?: number): Promise<string | null> {
   try {
+    if (sshTarget) {
+      const bridge = (window as any).electronAPI?.remote;
+      if (!bridge?.readSshFile) return null;
+      const res = await bridge.readSshFile(sshTarget, filePath, sshPort);
+      return res.ok ? res.content : null;
+    }
     const api = (window as any).electronAPI?.fs;
     if (!api?.readFile) return null;
     return await api.readFile(filePath);
@@ -40,7 +50,7 @@ function shortenPath(p: string): string {
   return '...' + sep + parts.slice(-2).join(sep);
 }
 
-export default function EditorPanel({ filePath, isActive, surfaceId, line, lineSeq }: EditorPanelProps) {
+export default function EditorPanel({ filePath, isActive, surfaceId, line, lineSeq, sshTarget, sshPort }: EditorPanelProps) {
   const t = useT();
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,7 +112,7 @@ export default function EditorPanel({ filePath, isActive, surfaceId, line, lineS
     let live = true;
     setLoading(true);
     setError(null);
-    readFileContent(filePath).then((result) => {
+    readFileContent(filePath, sshTarget, sshPort).then((result) => {
       if (!live) return;
       if (result === null) {
         setError(t('editor.unableToRead'));
@@ -120,7 +130,7 @@ export default function EditorPanel({ filePath, isActive, surfaceId, line, lineS
     setForceSource(false);
     setMarkedLine(null);
     return () => { live = false; };
-  }, [filePath]);
+  }, [filePath, sshTarget, sshPort]);
 
   // A (re-)target arrives: mark the line and, for markdown, show the source.
   useEffect(() => {
@@ -171,7 +181,7 @@ export default function EditorPanel({ filePath, isActive, surfaceId, line, lineS
     setConfirmReload(false);
     setLoading(true);
     setError(null);
-    readFileContent(filePath).then((result) => {
+    readFileContent(filePath, sshTarget, sshPort).then((result) => {
       if (result === null) {
         setError(t('editor.unableToRead'));
         setContent(null);
@@ -185,7 +195,7 @@ export default function EditorPanel({ filePath, isActive, surfaceId, line, lineS
       }
       setLoading(false);
     });
-  }, [filePath, surfaceId]);
+  }, [filePath, sshTarget, sshPort, surfaceId]);
 
   // Reloading replaces the scratch copy with the file: ask first when that
   // would drop edits.
@@ -194,11 +204,49 @@ export default function EditorPanel({ filePath, isActive, surfaceId, line, lineS
     else reloadNow();
   }, [dirty, reloadNow]);
 
+  // Save: write the scratch copy back — over ssh for SSH tabs, to the local
+  // disk otherwise. The editor was scratch-only until this; a failed write
+  // keeps the buffer dirty so nothing is lost.
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleSave = useCallback(async () => {
+    if (!dirty || saveState === 'saving') return;
+    setSaveState('saving');
+    let ok = false;
+    try {
+      if (sshTarget) {
+        const bridge = (window as any).electronAPI?.remote;
+        const res = await bridge?.writeSshFile?.(sshTarget, filePath, editContent, sshPort);
+        ok = !!res?.ok;
+      } else {
+        const api = (window as any).electronAPI?.fs;
+        ok = !!(api?.writeFile && (await api.writeFile(filePath, editContent)));
+      }
+      if (ok) {
+        setContent(editContent);
+        setSaveState('saved');
+      } else {
+        setSaveState('error');
+      }
+    } catch {
+      setSaveState('error');
+    }
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => setSaveState('idle'), 2500);
+  }, [dirty, saveState, sshTarget, sshPort, filePath, editContent]);
+  useEffect(() => () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); }, []);
+
   return (
     <div
       className="absolute inset-0 flex flex-col bg-[var(--bg-base)]"
       style={{ display: isActive ? 'flex' : 'none' }}
       data-surface-id={surfaceId}
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          void handleSave();
+        }
+      }}
     >
       {/* Header */}
       <div className="flex items-center gap-2 px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--bg-mantle)] shrink-0 text-xs">
@@ -218,6 +266,20 @@ export default function EditorPanel({ filePath, isActive, surfaceId, line, lineS
           >
             {dirty ? t('editor.scratchUnsaved') : t('editor.scratch')}
           </span>
+        )}
+        {dirty && (
+          <button
+            data-testid="editor-save"
+            className="px-2 py-0.5 rounded-[5px] text-[10px] transition-colors border bg-[color-mix(in_srgb,var(--bg-surface)_72%,transparent)] border-[color-mix(in_srgb,var(--text-main)_10%,transparent)] text-[var(--text-sub)] shadow-[inset_0_1px_0_color-mix(in_srgb,var(--text-main)_6%,transparent)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-main)] hover:border-[color-mix(in_srgb,var(--text-main)_16%,transparent)] hover:shadow-[0_1px_3px_rgba(0,0,0,0.25)] disabled:opacity-50"
+            onClick={() => void handleSave()}
+            disabled={saveState === 'saving'}
+            title={t('editor.saveTitle')}
+          >
+            {saveState === 'saving' ? t('editor.saving')
+              : saveState === 'saved' ? t('editor.saved')
+              : saveState === 'error' ? t('editor.saveFailed')
+              : t('editor.save')}
+          </button>
         )}
         <button
           className="px-2 py-0.5 rounded-[5px] text-[10px] transition-colors border bg-[color-mix(in_srgb,var(--bg-surface)_72%,transparent)] border-[color-mix(in_srgb,var(--text-main)_10%,transparent)] text-[var(--text-sub)] shadow-[inset_0_1px_0_color-mix(in_srgb,var(--text-main)_6%,transparent)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-main)] hover:border-[color-mix(in_srgb,var(--text-main)_16%,transparent)] hover:shadow-[0_1px_3px_rgba(0,0,0,0.25)]"

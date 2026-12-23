@@ -36,9 +36,9 @@ export function clampSidebarWidth(width: unknown): number {
  * In every mode the pinned group comes first, in its stored order, and only
  * the rows below it sort (see pinnedFirst).
  */
-export type SidebarSortMode = 'manual' | 'attention' | 'recent';
+export type SidebarSortMode = 'manual' | 'attention' | 'recent' | 'name-asc' | 'name-desc';
 
-export const SIDEBAR_SORT_MODES: readonly SidebarSortMode[] = ['manual', 'attention', 'recent'];
+export const SIDEBAR_SORT_MODES: readonly SidebarSortMode[] = ['manual', 'attention', 'recent', 'name-asc', 'name-desc'];
 
 export function isSidebarSortMode(value: unknown): value is SidebarSortMode {
   return typeof value === 'string' && (SIDEBAR_SORT_MODES as readonly string[]).includes(value);

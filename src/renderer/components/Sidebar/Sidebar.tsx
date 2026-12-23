@@ -486,6 +486,24 @@ export default function Sidebar({ chrome = 'full' }: { chrome?: 'full' | 'sheet'
         <div className="wmux-sidebar-section" data-sidebar-scope={scopedHostId}>
           <PcSwitcherTitle title={t('sidebar.workspaces')} />
           <span className="wmux-sidebar-total" data-sidebar-total>{scopedRowCount}</span>
+          {/* Same chrome as the local header: order, filter, then the create
+              offer. The order and filter apply to the host's rows too (see
+              HostWorkspaceList). */}
+          {scopedRowCount >= 2 && <span className="ml-auto flex">
+            <SidebarSortMenu />
+          </span>}
+          {scopedRowCount >= 3 && <button
+            type="button"
+            className={`ui-icon-btn relative h-7 w-7 ${FOCUS_RING}`}
+            onClick={() => (wsSearchOpen ? closeWsSearch() : openWsSearch())}
+            data-filter-active={narrowed ? 'true' : undefined}
+            title={t('sidebar.filterWorkspaces')}
+            aria-label={t('sidebar.filterWorkspaces')}
+            aria-expanded={wsSearchOpen}
+            aria-haspopup="dialog"
+            data-sidebar-search-toggle
+          ><svg width="15" height="15" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 3h10L8.2 7.6V11L5.8 12V7.6Z" /></svg>
+            {narrowed && <span className="wmux-ws-filter-dot" aria-hidden="true" />}</button>}
           {/* Only a computer that granted this desktop workspace creation; the
               workspace is made on that computer, never here. */}
           {remoteCreate.canCreate && <button
@@ -546,7 +564,7 @@ export default function Sidebar({ chrome = 'full' }: { chrome?: 'full' | 'sheet'
       </div>
       )}
 
-      {!scopedHostId && listedCount >= 3 && wsSearchOpen && (
+      {(scopedHostId ? scopedRowCount : listedCount) >= 3 && wsSearchOpen && (
         <WorkspaceFilterPopover
           query={wsSearch}
           onQuery={setWsSearch}

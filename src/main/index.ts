@@ -2913,6 +2913,14 @@ app.on('ready', async () => {
     onShutdownAll: () => { fullShutdownRequested = true; },
   });
 
+  // Renderer-initiated quit (status bar power menu). Same two exits as the
+  // tray menu: detach (sessions keep running) or full teardown.
+  ipcMain.removeHandler(IPC.APP_QUIT);
+  ipcMain.handle(IPC.APP_QUIT, (_e, mode: unknown) => {
+    if (mode === 'shutdown') fullShutdownRequested = true;
+    app.quit();
+  });
+
   // #2263 — the daemon dropped our event subscription and the health probe
   // subscribed again; correct the panes from a fresh read of their state.
   // main's cwd cache doubles as its record of which sessions it still

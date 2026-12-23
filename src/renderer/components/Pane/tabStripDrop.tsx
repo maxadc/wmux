@@ -154,6 +154,7 @@ export function useTabStripDrop(opts: {
 
   const onDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     const r = resolve(e);
+    console.log(`[tabmove] drop win=${workspaceId} pane=${paneId} recognized=${r ? 'yes' : 'no'} refused=${r?.refused ?? '-'}`);
     if (!r) return;
     clearOurs();
     if (r.refused) return;

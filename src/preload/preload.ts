@@ -363,7 +363,7 @@ const electronAPI = {
     // wmux.json leaf — `exec` runs the command as the pane's ROOT process and
     // `supervision` arms the daemon's PaneSupervisor (daemon mode only; the
     // local branch ignores them with a one-time warning toast).
-    create: (options?: { shell?: string; cwd?: string; wslDistro?: string; wslFrom?: string; recoveryCwds?: Pick<DeadPaneRecovery, 'spawnCwd' | 'cwd' | 'sourceSessionId'>; cols?: number; rows?: number; workspaceId?: string; surfaceId?: string; env?: Record<string, string>; wslAccountLoginEnvKey?: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME'; wslAccountHomeKey?: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME'; wslUser?: string; ignoreAccountBinding?: boolean; initialCommand?: string; launchEnv?: Record<string, string>; exec?: string; supervision?: { restart: 'on-failure' | 'always'; limit?: { burst?: number; healthyUptimeSec?: number }; restorePermissionMode?: boolean }; fanoutTaskOf?: string; fanoutOrigin?: import('../shared/fanoutOrigin').FanoutOrigin; secretGrant?: string; fanoutLaunch?: { taskId: string; gen: number }; remoteSpawnOf?: string }) =>
+    create: (options?: { shell?: string; cwd?: string; wslDistro?: string; wslFrom?: string; recoveryCwds?: Pick<DeadPaneRecovery, 'spawnCwd' | 'cwd' | 'sourceSessionId'>; cols?: number; rows?: number; workspaceId?: string; surfaceId?: string; env?: Record<string, string>; wslAccountLoginEnvKey?: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME'; wslAccountHomeKey?: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME'; wslUser?: string; ignoreAccountBinding?: boolean; initialCommand?: string; replayCommand?: string; launchEnv?: Record<string, string>; exec?: string; supervision?: { restart: 'on-failure' | 'always'; limit?: { burst?: number; healthyUptimeSec?: number }; restorePermissionMode?: boolean }; fanoutTaskOf?: string; fanoutOrigin?: import('../shared/fanoutOrigin').FanoutOrigin; secretGrant?: string; fanoutLaunch?: { taskId: string; gen: number }; remoteSpawnOf?: string }) =>
       ipcRenderer.invoke(IPC.PTY_CREATE, options),
     write: (id: string, data: string) => {
       ipcRenderer.send(IPC.PTY_WRITE, id, data);
@@ -702,6 +702,11 @@ const electronAPI = {
     settingsGet: () => ipcRenderer.invoke(IPC.QUICK_LAUNCH_SETTINGS_GET) as Promise<QuickLaunchSettingsPayload>,
     settingsSet: (patch: { enabled?: boolean; accelerator?: string }) =>
       ipcRenderer.invoke(IPC.QUICK_LAUNCH_SETTINGS_SET, patch) as Promise<QuickLaunchSettingsPayload>,
+  },
+  app: {
+    // Renderer-initiated quit (status bar power menu). 'detach' keeps the
+    // daemon and its live sessions running; 'shutdown' tears everything down.
+    quit: (mode: 'detach' | 'shutdown') => ipcRenderer.invoke(IPC.APP_QUIT, mode),
   },
   notification: {
     // ptyId may be null for app-level notifications (e.g. external MCP
@@ -3040,6 +3045,40 @@ document.addEventListener('DOMContentLoaded', () => {
     ipcRenderer.invoke(IPC.REMOTE_FS_READ_DIR, hostId, dir) as Promise<
       { ok: true; listing: RemoteFsListing } | { ok: false; error: string; reason?: RemoteErrorReason }
     >,
+  readDirectorySsh: (target: string, dir: string, port?: number) =>
+    ipcRenderer.invoke(IPC.SSH_FS_READ_DIR, target, dir, port) as Promise<
+      { ok: true; listing: RemoteFsListing } | { ok: false; error: string; reason?: RemoteErrorReason }
+    >,
+  prepareSshOsc7: (target: string, port?: number, verbs?: string[]) =>
+    ipcRenderer.invoke(IPC.SSH_PREPARE_OSC7, target, port, verbs) as Promise<{ ok: true } | { ok: false; error: string }>,
+  readSshFile: (target: string, file: string, port?: number) =>
+    ipcRenderer.invoke(IPC.SSH_FS_READ_FILE, target, file, port) as Promise<
+      { ok: true; content: string } | { ok: false; error: string }
+    >,
+  writeSshFile: (target: string, file: string, content: string, port?: number) =>
+    ipcRenderer.invoke(IPC.SSH_FS_WRITE_FILE, target, file, content, port) as Promise<
+      { ok: true } | { ok: false; error: string }
+    >,
+  startEditWatcher: (target: string, port?: number) =>
+    ipcRenderer.invoke(IPC.SSH_EDIT_WATCHER_START, target, port) as Promise<{ ok: true }>,
+  stopEditWatcher: (target: string, port?: number) =>
+    ipcRenderer.invoke(IPC.SSH_EDIT_WATCHER_STOP, target, port) as Promise<{ ok: true }>,
+  /** Open a remote file in an external editor via a synced temp copy. */
+  openExternalSsh: (target: string, file: string, port?: number, launcher?: string) =>
+    ipcRenderer.invoke(IPC.SSH_OPEN_EXTERNAL, target, file, port, launcher) as Promise<
+      { ok: true } | { ok: false; error: string }
+    >,
+  /** Run/tunnel code-server on the remote; stop=true tears the tunnel down. */
+  codeServer: (target: string, port?: number, stop?: boolean, install?: boolean) =>
+    ipcRenderer.invoke(IPC.SSH_CODE_SERVER, target, port, stop, install) as Promise<
+      { ok: true; url?: string; password?: string } | { ok: false; error: string }
+    >,
+  /** A remote `code <file>` shim queued an edit request for this target. */
+  onEditRequest: (listener: (req: { target: string; path: string }) => void) => {
+    const wrapped = (_e: unknown, req: { target: string; path: string }) => listener(req);
+    ipcRenderer.on(IPC.SSH_EDIT_REQUEST, wrapped);
+    return () => { ipcRenderer.removeListener(IPC.SSH_EDIT_REQUEST, wrapped); };
+  },
   workspaceCreate: (hostId: string, workspaceId: string, cwd?: string, name?: string) =>
     ipcRenderer.invoke(IPC.REMOTE_WORKSPACE_CREATE, hostId, workspaceId, cwd, name) as Promise<
       { ok: true; sessionId: string } | { ok: false; error: string; reason?: RemoteErrorReason }

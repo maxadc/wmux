@@ -40,6 +40,7 @@ export function startTabDrag(
   const state = useStore.getState();
   const md = buildPaneMarkdown(workspace, paneId, state.surfaceAgent, state, state.paneLabel);
   e.dataTransfer.setData('text/plain', md);
+  console.log(`[tabmove] start win=${workspace.id} pane=${paneId} surface=${surfaceId} shadow=${workspace.id.startsWith('shadow:')}`);
   // 'copy', not 'move': in-app drop zones answer with dropEffect 'copy', and
   // widening this to copyMove would need the Claude Desktop drop re-tested.
   e.dataTransfer.effectAllowed = 'copy';

@@ -144,6 +144,7 @@ import {
   DEFAULT_PREFIX_CONFIG,
   buildDefaultCustomKeybindings,
 } from '../../../shared/types';
+import { normalizeSshEditVerbs, type VerbAction } from '../../../shared/workspaceProfile';
 import {
   applyCustomCssVars,
   clearCustomCssVars,
@@ -751,6 +752,12 @@ export interface UISlice {
   sidebarSortMode: SidebarSortMode;
   /** The user picked the sort mode in Settings (kept across the default flip). */
   sidebarSortModeChosen: boolean;
+  /** Global remote edit-request verb map (verb → action); see workspaceProfile. */
+  sshEditVerbs: Record<string, VerbAction>;
+  setSshEditVerbs: (verbs: unknown) => void;
+  /** Global: the default `code` verb opens in the external editor. */
+  sshEditExternal: boolean;
+  setSshEditExternal: (enabled: boolean) => void;
   /** Session-only: this load moved a Manual list to Attention; the sidebar
    *  shows a one-time notice with Undo and clears the flag. */
   sidebarSortMigrated: boolean;
@@ -2146,6 +2153,16 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
 
   sidebarSortMode: 'manual',
   sidebarSortModeChosen: false,
+  // Global (not per-workspace): the remote edit-request verb map and the
+  // default-`code` external-editor switch. Persisted via buildSessionData.
+  sshEditVerbs: {} as Record<string, VerbAction>,
+  setSshEditVerbs: (verbs) => set((state) => {
+    state.sshEditVerbs = normalizeSshEditVerbs(verbs) ?? {};
+  }),
+  sshEditExternal: false,
+  setSshEditExternal: (enabled) => set((state) => {
+    state.sshEditExternal = enabled === true;
+  }),
   sidebarSortMigrated: false,
   clearSidebarSortMigrated: () => set((state) => { state.sidebarSortMigrated = false; }),
   sidebarPinnedIds: [],

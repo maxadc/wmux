@@ -14,6 +14,7 @@ import { tokenAttrs } from '../../themes';
 import FileTreeResizeHandle from './FileTreeResizeHandle';
 import { filterTree, FILTER_SCAN_LIMIT, type FilterResult } from './fileTreeFilter';
 import { isPreviewablePath } from '../../../shared/filePreview';
+import { parseSshPort } from '../../../shared/sshLaunch';
 
 interface FileTreePanelProps {
   /** The window edge the column sits on: the one opposite the sidebar. */
@@ -136,6 +137,28 @@ export function fileTreeCwd(ws: Workspace | null | undefined): string | undefine
 function activePtyId(ws: Workspace | null | undefined): string | undefined {
   if (!ws) return undefined;
   return anchorSurface(findLeaf(ws.rootPane, ws.activePaneId))?.ptyId || undefined;
+}
+
+function activeSshTarget(ws: Workspace | null | undefined): string | undefined {
+  if (!ws) return undefined;
+  const surface = anchorSurface(findLeaf(ws.rootPane, ws.activePaneId));
+  if (surface?.sshTarget) return surface.sshTarget;
+  // Workspace-profile driven SSH panes (startup command `ssh ...` + default
+  // SSH target) carry no per-surface tag; recognize them by that pairing.
+  const profile = ws.profile;
+  if (profile?.sshTarget && typeof profile.defaultPaneCommand === 'string' && /(^|[\\/\s"])ssh(\.exe)?(\s|$)/i.test(profile.defaultPaneCommand)) {
+    return profile.sshTarget;
+  }
+  return undefined;
+}
+
+function activeSshPort(ws: Workspace | null | undefined): number | undefined {
+  if (!ws) return undefined;
+  const surface = anchorSurface(findLeaf(ws.rootPane, ws.activePaneId));
+  if (surface?.sshPort) return surface.sshPort;
+  const profile = ws.profile;
+  if (profile?.sshPort) return profile.sshPort;
+  return parseSshPort(profile?.defaultPaneCommand);
 }
 
 /**
@@ -269,9 +292,18 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
   const width = useStore((s) => s.fileTreeWidth);
 
   const binding = activeWorkspace ? parseShadowWorkspaceId(activeWorkspace.id) : null;
+  // Plain SSH terminal (no remote wmux): follow the local PTY's cwd (reported
+  // via OSC 7 injected by the ssh launcher) and list over an ssh channel.
+  const sshTarget = remoteScope === null ? activeSshTarget(activeWorkspace) : undefined;
+  const sshPort = sshTarget ? activeSshPort(activeWorkspace) : undefined;
   // Remote scope: the cwd the HOST's feed reports for the active pane; the
   // listing then goes through the paired host, not this machine's fs.
-  const cwd = remoteScope !== null ? remotePaneCwd(activeWorkspace, pcRailFeeds) : fileTreeCwd(activeWorkspace);
+  const localCwd = remoteScope !== null ? remotePaneCwd(activeWorkspace, pcRailFeeds) : fileTreeCwd(activeWorkspace);
+  // For an ssh terminal the local PTY starts in a Windows cwd; only a
+  // Linux-looking path (from OSC 7) is a real remote cwd.
+  const cwd = sshTarget
+    ? ((localCwd && (localCwd.startsWith('/') || localCwd.startsWith('~'))) ? localCwd : undefined)
+    : localCwd;
 
   // Inside a git repository the tree starts at the repository's root, so a
   // pane that has cd'd into a subfolder still shows the whole project.
@@ -279,11 +311,13 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
   useEffect(() => {
     if (!cwd) { setRoot(undefined); return; }
     // A cd within the current root keeps it until the repository is resolved,
-    // so a move inside the same repo does not reload the tree twice.
-    setRoot((prev) => (isAtOrUnder(prev, cwd) ? prev : cwd));
+    // so a move inside the same repo does not reload the tree twice. Remote
+    // scopes (paired host, plain SSH) are their own root and always follow the
+    // pane exactly — holding the old root made `cd` into a subfolder look lost.
+    setRoot((prev) => (remoteScope !== null || sshTarget ? cwd : isAtOrUnder(prev, cwd) ? prev : cwd));
     // Git-root resolution runs `git` on THIS machine — meaningless for a
     // remote cwd, which is its own root.
-    if (remoteScope !== null) return;
+    if (remoteScope !== null || sshTarget) return;
     const resolveRepo = window.electronAPI?.diff?.resolveRepo;
     if (!resolveRepo) { setRoot(cwd); return; }
     let cancelled = false;
@@ -292,15 +326,30 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
       () => { if (!cancelled) setRoot(cwd); },
     );
     return () => { cancelled = true; };
-  }, [cwd, remoteScope]);
+  }, [cwd, remoteScope, sshTarget]);
 
   // The scope-aware directory reader: local fs for this machine, the paired
   // host's /api/fs/read-directory for a remote cwd. Both answer directory
   // entries; failures degrade to an empty listing, never a thrown panel.
   const hostIdForRemote = binding?.hostId;
   const readDirScope = useCallback(async (dirPath: string): Promise<TreeNode[]> => {
-    if (remoteScope === null) return readDir(dirPath);
+    if (remoteScope === null && !sshTarget) return readDir(dirPath);
     const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.remote;
+    if (sshTarget) {
+      if (!bridge?.readDirectorySsh) return [];
+      try {
+        const res = await bridge.readDirectorySsh(sshTarget, dirPath, sshPort);
+        if (!res.ok) return [];
+        return res.listing.entries
+          .map((e) => ({ name: e.name, path: e.path, isDirectory: e.isDirectory, isSymlink: e.isSymlink }))
+          .sort((a, b) => {
+            if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+            return a.name.localeCompare(b.name);
+          });
+      } catch {
+        return [];
+      }
+    }
     if (!bridge?.readDirectory || !hostIdForRemote) return [];
     try {
       const res = await bridge.readDirectory(hostIdForRemote, dirPath);
@@ -314,7 +363,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
     } catch {
       return [];
     }
-  }, [remoteScope, hostIdForRemote]);
+  }, [remoteScope, hostIdForRemote, sshTarget, sshPort]);
 
   const [tree, setTree] = useState<TreeNode[]>([]);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -408,7 +457,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
   // have no watcher here — the 10 s poll above is the refresh for those.
   useEffect(() => {
     if (!root) return;
-    if (remoteScope !== null) return;
+    if (remoteScope !== null || sshTarget) return;
     const api = window.electronAPI?.fs;
     if (!api?.watch) return;
 
@@ -426,7 +475,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
       api.unwatch?.(root);
       unsub?.();
     };
-  }, [root, remoteScope]);
+  }, [root, remoteScope, sshTarget]);
 
   // Nodes are mutated in place (plain or filtered tree); a fresh top-level
   // array re-renders whichever is on screen.
@@ -463,13 +512,18 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
     (node: TreeNode) => {
       setSelectedPath(node.path);
       if (!activeWorkspace) return;
-      // The editor surfaces read THIS disk; a remote path is not one of ours.
+      // Paired remote hosts open through the host API; a plain SSH target
+      // opens the file in an SSH editor tab (read/write back over ssh).
       if (remoteScope !== null) return;
+      if (sshTarget) {
+        addEditorSurface(activeWorkspace.activePaneId, node.path, { sshTarget, sshPort });
+        return;
+      }
       // Images and PDFs open in a preview tab (#2150); everything else as text.
       if (isPreviewablePath(node.path)) addPreviewSurface(activeWorkspace.activePaneId, node.path);
       else addEditorSurface(activeWorkspace.activePaneId, node.path);
     },
-    [activeWorkspace, addEditorSurface, addPreviewSurface, remoteScope],
+    [activeWorkspace, addEditorSurface, addPreviewSurface, remoteScope, sshTarget, sshPort],
   );
 
   // Main returns canonical paths (realpath), so the base for relative paths
@@ -501,7 +555,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
   };
 
   const ptyId = activePtyId(activeWorkspace);
-  const header = root ? basename(root) : remoteScope ? remoteScope : t('filetree.noCwd');
+  const header = root ? basename(root) : (remoteScope || sshTarget || t('filetree.noCwd'));
 
   return (
     <div
@@ -605,7 +659,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
         )}
         {!root && (
           <div className="wmux-filetree-meta px-3 py-2" {...(remoteScope !== null ? { 'data-filetree-remote': '' } : {})}>
-            {remoteScope ? t('pcRail.filesNotShown', { name: remoteScope }) : t('filetree.noCwdDetected')}
+            {remoteScope ? t('pcRail.filesNotShown', { name: remoteScope }) : sshTarget ? t('filetree.sshWaitingCwd', { target: sshTarget }) : t('filetree.noCwdDetected')}
           </div>
         )}
         {(filterQuery ? (filtered?.nodes ?? []) : tree).map((node) => (
@@ -635,7 +689,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
           onMouseDown={(e) => e.stopPropagation()}
           data-file-tree-menu
         >
-          {!menu.node.isDirectory && remoteScope === null && (
+          {!menu.node.isDirectory && remoteScope === null && !sshTarget && (
             <button type="button" role="menuitem" onClick={() => runMenu(() => openFile(menu.node))} data-file-tree-action="open">
               {t('filetree.menu.open')}
             </button>
@@ -668,7 +722,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
               {t('filetree.menu.copyRelativePath')}
             </button>
           )}
-          {remoteScope === null && (
+          {remoteScope === null && !sshTarget && (
             <button
               type="button"
               role="menuitem"

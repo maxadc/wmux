@@ -32,7 +32,10 @@ $ws = [System.Net.WebSockets.ClientWebSocket]::new()
 $ct = [System.Threading.CancellationToken]::None
 $ws.ConnectAsync([Uri]$wsUrl, $ct).GetAwaiter().GetResult() | Out-Null
 $labelArg = if ($Label) { ',' + (ConvertTo-Json $Label -Compress) } else { '' }
-$expr = 'window.electronAPI.remote.hostsAdd(' + (ConvertTo-Json $Url -Compress) + $labelArg + ').then(r=>JSON.stringify(r).slice(0,400))'
+# Add, then read the store back: the answer must prove the host survived
+# hostsAdd (a probe failure or a clobbered store both surface here).
+$expr = 'window.electronAPI.remote.hostsAdd(' + (ConvertTo-Json $Url -Compress) + $labelArg + ')' +
+  '.then(r=>window.electronAPI.remote.hostsList().then(l=>JSON.stringify({add:r,origin:l&&l.map?l.map(h=>h.origin):[]})))'
 $msg = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $expr; awaitPromise = $true; timeout = 20000 } } | ConvertTo-Json -Depth 5 -Compress
 $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
 $null = $ws.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $ct).GetAwaiter().GetResult()
@@ -54,6 +57,19 @@ $ws.Dispose()
 
 if ($result.result.result.value) {
   Write-Output "hostsAdd => $($result.result.result.value)"
+  # Verify persistence: the returned origins must contain the one we just added.
+  try {
+    $payload = $result.result.result.value | ConvertFrom-Json
+    $added = $payload.add
+    if ($added -and $added.ok) {
+      $targetOrigin = ([Uri]($Url -replace '[?#].*$','')).AbsoluteUri.TrimEnd('/')
+      $found = @($payload.origin | Where-Object { $_.TrimEnd('/') -eq $targetOrigin }).Count -gt 0
+      if ($found) { Write-Output 'PASS: host is in the store (hostsList).' }
+      else { Write-Output 'FAIL: hostsAdd said ok but hostsList lacks the origin — store clobbered; report this.' }
+    } else {
+      Write-Output "add failed: $($added | ConvertTo-Json -Compress -Depth 4)"
+    }
+  } catch { Write-Output "verify skipped: $($_.Exception.Message)" }
 } else {
   Write-Output "unexpected reply: $last"
 }

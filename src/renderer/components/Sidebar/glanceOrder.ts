@@ -83,7 +83,7 @@ export function glanceOrder<T extends { id: string }>(
  * top-level rows by `remoteScoreOf`; in Manual and Recent there is no stored
  * order or activity for them, so they follow every local row in attach order.
  */
-export function boardOrder<T extends { id: string }>(opts: {
+export function boardOrder<T extends { id: string; name?: string }>(opts: {
   manual: readonly T[];
   mode: SidebarSortMode;
   pinned: ReadonlySet<string>;
@@ -97,6 +97,15 @@ export function boardOrder<T extends { id: string }>(opts: {
 }): { pinned: T[]; rest: T[] } {
   const { manual, mode, scoreOf, activityOf, newAt, now, nestedOwnerOf, remote = [], remoteScoreOf } = opts;
   const split = splitPinnedGroup(manual, opts.pinned, nestedOwnerOf);
+  if (mode === 'name-asc' || mode === 'name-desc') {
+    // Fork: alphabetical workspace order (name ascending / descending).
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const dir = mode === 'name-asc' ? 1 : -1;
+    const all = [...split.rest, ...remote];
+    const indexed = all.map((item, index) => ({ item, index }));
+    indexed.sort((a, b) => dir * collator.compare(a.item.name ?? a.item.id, b.item.name ?? b.item.id) || a.index - b.index);
+    return { pinned: split.pinned, rest: indexed.map((x) => x.item) };
+  }
   if (mode === 'recent') return { pinned: split.pinned, rest: [...orderByRecentActivity(split.rest, (id) => activityOf(id) ?? 0), ...remote] };
   if (mode !== 'attention') return { pinned: split.pinned, rest: [...split.rest, ...remote] };
   const top: T[] = [];
