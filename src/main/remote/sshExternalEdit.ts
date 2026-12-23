@@ -45,8 +45,10 @@ function stopWatching(e: ExternalEdit): void {
  * Open a remote file in an external editor via a synced temp copy.
  * `launcher` picks how the copy is opened: 'system' hands it to the OS
  * association (`start`), 'vscode' to the local VS Code CLI (`code <tmp>`,
- * falling back to the OS association when that CLI is missing), or
- * `exec:<path>` to that exact local program (same fallback on failure).
+ * falling back to the OS association when that CLI is missing),
+ * 'chooser' to the system's Open-with picker (the same dialog as
+ * right-click → Open with), or `exec:<path>` to that exact local program
+ * (same fallback on failure).
  * Re-calling for the same remote path re-opens the existing copy (the editor
  * usually just focuses its window) instead of clobbering unsaved edits.
  */
@@ -82,6 +84,18 @@ export async function openExternalEdit(target: string, file: string, port?: numb
 }
 
 function launch(tmp: string, launcher: string = 'system'): void {
+  if (launcher === 'chooser') {
+    // The system's Open-with picker: same dialog as right-click → Open with.
+    try {
+      const child = spawn('rundll32', ['shell32.dll,OpenAs_RunDLL', tmp], { windowsHide: true, detached: true, stdio: 'ignore' });
+      child.on('error', () => launchSystem(tmp));
+      child.unref();
+      return;
+    } catch {
+      launchSystem(tmp);
+      return;
+    }
+  }
   if (launcher === 'vscode' || launcher.startsWith('exec:')) {
     // A named program: VS Code CLI for 'vscode', the exact path for 'exec:'.
     // A failed spawn falls through to the OS association.

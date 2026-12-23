@@ -499,6 +499,12 @@ export function planAutoResume(args: {
   return args.wasRunning === true ? `${line} "${AUTO_RESUME_CONTINUE_PROMPT}"` : line;
 }
 
+// Dedupe guard for edit requests: the watcher's request is broadcast to every
+// mounted Pane, so the first listener handles it and the others skip (within
+// 500 ms — the broadcast arrives in one synchronous sweep).
+let lastEditRequestKey = '';
+let lastEditRequestAt = 0;
+
 export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVisible = true, isZoomHidden = false, corners }: PaneProps) {
   const t = useT();
   const { invoke: ipcInvoke } = useIpc();
@@ -826,6 +832,13 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
     const off = bridge.onEditRequest?.((req: { target: string; path: string; verb?: string }) => {
       const pair = sshWatcherPairs.find((p) => p.target === req.target);
       if (!pair || !req.path) return;
+      // Every mounted Pane subscribes, so one request is broadcast to all of
+      // them — handle it once: the first listener for a given request wins.
+      const key = `${pair.target}:${pair.port ?? ''}:${req.path}:${req.verb || ''}`;
+      const now = Date.now();
+      if (key === lastEditRequestKey && now - lastEditRequestAt < 500) return;
+      lastEditRequestKey = key;
+      lastEditRequestAt = now;
       const live = useStore.getState();
       const verb = req.verb || 'code';
       // Verb → action: the GLOBAL verb map wins; the default `code` verb
@@ -841,14 +854,11 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
           });
           return;
         }
-        if (act === 'system' || act === 'vscode' || act.startsWith('exec:')) {
+        if (act === 'system' || act === 'vscode' || act === 'chooser' || act.startsWith('exec:')) {
           void bridge.openExternalSsh(pair.target, req.path, pair.port, act).catch(() => undefined);
           return;
         }
-        // chooser: ask, then dispatch.
-        showEditChooser().then((pick) => {
-          if (pick) dispatch(pick);
-        });
+        dispatch('builtin');
       };
       dispatch(action);
     });
@@ -857,38 +867,6 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       for (const p of sshWatcherPairs) void bridge.stopEditWatcher(p.target, p.port).catch(() => undefined);
     };
   }, [sshWatcherPairs, pane.id, workspace.id]);
-
-  // "chooser" action: a tiny in-page dialog asking how to open the file.
-  const showEditChooser = useCallback((): Promise<'builtin' | 'system' | 'vscode' | null> => {
-    return new Promise((resolve) => {
-      const overlay = document.createElement('div');
-      overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35)';
-      const box = document.createElement('div');
-      box.style.cssText = 'background:#1e1e2e;color:#cdd6f4;padding:16px;border-radius:8px;min-width:340px;font:13px sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
-      const label = document.createElement('div');
-      label.textContent = t('pane.editChooserPrompt');
-      label.style.marginBottom = '10px';
-      const row = document.createElement('div');
-      row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap';
-      const close = () => overlay.remove();
-      const mk = (text: string, pick: 'builtin' | 'system' | 'vscode') => {
-        const b = document.createElement('button');
-        b.textContent = text;
-        b.style.cssText = 'padding:4px 10px';
-        b.onclick = () => { close(); resolve(pick); };
-        return b;
-      };
-      const cancel = document.createElement('button');
-      cancel.textContent = t('pane.editChooserCancel');
-      cancel.style.cssText = 'padding:4px 10px';
-      cancel.onclick = () => { close(); resolve(null); };
-      row.append(mk(t('pane.editChooserBuiltin'), 'builtin'), mk(t('pane.editChooserSystem'), 'system'), mk(t('pane.editChooserVscode'), 'vscode'), cancel);
-      box.append(label, row);
-      overlay.append(box);
-      document.body.appendChild(overlay);
-      overlay.onclick = (e) => { if (e.target === overlay) { close(); resolve(null); } };
-    });
-  }, [t]);
 
   // code-server on this workspace's SSH target: run/tunnel it, then open the
   // URL in a browser tab. First call asks to install when the binary is missing.

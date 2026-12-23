@@ -172,7 +172,11 @@ export async function sshEnsureOsc7Rc(target: string, opts?: { port?: number; ti
       maxBuffer: 64 * 1024,
       input: `grep -oE '^[[:space:]]*[A-Za-z0-9_-]+\\(\\) \\{' ~/.wmux-ssh-rc.sh 2>/dev/null | sed 's/() {//; s/^[[:space:]]*//'`,
     });
-    const existing = prev.split('\n').map((s) => s.trim()).filter(Boolean);
+    const existing = prev.split('\n').map((s) => s.trim()).filter(Boolean)
+      // Skip the rcfile's own helpers (`__wmux_osc7` and friends): the grep
+      // sees them as verb-shaped functions, but they are not verbs — giving
+      // one a shim would clobber the OSC 7 cwd reporter.
+      .filter((s) => !s.startsWith('__'));
     verbs = [...new Set([...(verbs ?? ['code']), ...existing])];
   } catch { /* no previous rcfile: write the requested set as is */ }
   const rc = verbs && verbs.length > 0 ? buildSshRc(verbs) : OSC7_RC;

@@ -983,9 +983,9 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
       const safeTarget = assertString(target, 'target');
       const safeFile = assertString(file, 'file');
       const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
-      // 'system' | 'vscode' | 'exec:<path>' — anything else degrades to system.
+      // 'system' | 'vscode' | 'chooser' | 'exec:<path>' — anything else degrades to system.
       const rawLauncher = typeof launcher === 'string' ? launcher.trim() : 'system';
-      const launch = rawLauncher === 'vscode' || /^exec:.{1,512}$/.test(rawLauncher) ? rawLauncher : 'system';
+      const launch = rawLauncher === 'vscode' || rawLauncher === 'chooser' || /^exec:.{1,512}$/.test(rawLauncher) ? rawLauncher : 'system';
       try {
         const res = await openExternalEdit(safeTarget, safeFile, sshPort, launch);
         return res.ok ? { ok: true } : { ok: false, error: res.error ?? 'external edit failed' };
