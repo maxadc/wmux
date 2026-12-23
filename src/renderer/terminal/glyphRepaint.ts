@@ -105,7 +105,7 @@
 // tested without xterm; all rendering side effects live in the caller's
 // `repaint` callback.
 
-export type RepaintReason = 'focus' | 'visible' | 'burst' | 'settle-verify';
+export type RepaintReason = 'focus' | 'visible' | 'visible-verify' | 'burst' | 'settle-verify';
 
 export interface GlyphRepaintScheduler {
   /** Feed PTY write sizes; fires repaint('burst') on the streaming cadence. */
@@ -141,6 +141,13 @@ export interface GlyphRepaintOptions {
   /** Delay after the trailing settle flush for the one-shot verification
    *  repaint (see the "idle tail" header note). Pass Infinity to disable. */
   settleVerifyMs?: number;
+  /** Delay after a `visible` repaint for the one-shot verification repaint:
+   *  the visible refresh can itself race the compositor (the window/workspace
+   *  just reappeared, the GPU may still hold the stale frame), so one more
+   *  full-range refresh after the raster commits closes that window — the
+   *  same "raced final paint" argument as settle-verify. Pass Infinity to
+   *  disable. */
+  visibleVerifyMs?: number;
   /** Injectable clock for tests. */
   now?: () => number;
 }
@@ -164,6 +171,9 @@ export const BURST_STREAM_FLUSH_MS_DEFAULT = 1000;
 // enough that a user watching the pane sees the ghost for ~2s instead of
 // forever.
 export const SETTLE_VERIFY_MS_DEFAULT = 2000;
+// Visible-verify: after a view-switch reveal repaint, one more refresh shortly
+// after — late enough that the reveal's own raster has committed.
+export const VISIBLE_VERIFY_MS_DEFAULT = 300;
 
 export function createGlyphRepaintScheduler(
   options: GlyphRepaintOptions,
@@ -175,6 +185,7 @@ export function createGlyphRepaintScheduler(
     focusThrottleMs = FOCUS_THROTTLE_MS_DEFAULT,
     burstStreamFlushMs: burstStreamFlushMsRaw = BURST_STREAM_FLUSH_MS_DEFAULT,
     settleVerifyMs: settleVerifyMsRaw = SETTLE_VERIFY_MS_DEFAULT,
+    visibleVerifyMs: visibleVerifyMsRaw = VISIBLE_VERIFY_MS_DEFAULT,
     now = Date.now,
   } = options;
   // Floor the mid-stream cadence at 1ms so a 0/negative value can't turn the
@@ -185,6 +196,8 @@ export function createGlyphRepaintScheduler(
   const midStreamEnabled = Number.isFinite(burstStreamFlushMs);
   const settleVerifyMs = Math.max(1, settleVerifyMsRaw);
   const settleVerifyEnabled = Number.isFinite(settleVerifyMsRaw);
+  const visibleVerifyMs = Math.max(1, visibleVerifyMsRaw);
+  const visibleVerifyEnabled = Number.isFinite(visibleVerifyMsRaw);
 
   let disposed = false;
   // Units written since the last flush of any kind. Reset to 0 at every flush.
@@ -199,6 +212,9 @@ export function createGlyphRepaintScheduler(
   // delay — the latest settle's deadline wins (the verify must postdate the
   // newest settle's own raster), and one verify is in flight at a time.
   let settleVerifyTimer: ReturnType<typeof setTimeout> | null = null;
+  // One-shot verify after a `visible` repaint (the reveal raster itself can
+  // race the compositor). Only ever one in flight; a newer reveal replaces it.
+  let visibleVerifyTimer: ReturnType<typeof setTimeout> | null = null;
   let lastFocusRepaintAt = -Infinity;
   // Timestamp of the last real flush (mid or trailing). Seeded to -Infinity so
   // the first qualifying write flushes immediately — intentional and harmless.
@@ -275,6 +291,13 @@ export function createGlyphRepaintScheduler(
     onVisible(): void {
       if (disposed) return;
       repaint('visible');
+      if (visibleVerifyEnabled) {
+        if (visibleVerifyTimer) clearTimeout(visibleVerifyTimer);
+        visibleVerifyTimer = setTimeout(() => {
+          visibleVerifyTimer = null;
+          if (!disposed) repaint('visible-verify');
+        }, visibleVerifyMs);
+      }
     },
 
     dispose(): void {
@@ -286,6 +309,10 @@ export function createGlyphRepaintScheduler(
       if (settleVerifyTimer) {
         clearTimeout(settleVerifyTimer);
         settleVerifyTimer = null;
+      }
+      if (visibleVerifyTimer) {
+        clearTimeout(visibleVerifyTimer);
+        visibleVerifyTimer = null;
       }
       windowAccum = 0;
       flushedSinceSettle = false;

@@ -8,6 +8,7 @@ import {
   FOCUS_THROTTLE_MS_DEFAULT,
   BURST_STREAM_FLUSH_MS_DEFAULT,
   SETTLE_VERIFY_MS_DEFAULT,
+  VISIBLE_VERIFY_MS_DEFAULT,
   type RepaintReason,
 } from '../glyphRepaint';
 
@@ -356,6 +357,23 @@ describe('glyphRepaint scheduler', () => {
       s.onVisible();
       s.onVisible();
       expect(repaints).toEqual(['visible', 'visible']);
+    });
+
+    it('schedules one visible-verify after the reveal repaint', () => {
+      const s = createGlyphRepaintScheduler({ repaint });
+      s.onVisible();
+      expect(repaints).toEqual(['visible']);
+      vi.advanceTimersByTime(VISIBLE_VERIFY_MS_DEFAULT);
+      expect(repaints).toEqual(['visible', 'visible-verify']);
+      s.dispose();
+    });
+
+    it('visibleVerifyMs: Infinity disables the verify', () => {
+      const s = createGlyphRepaintScheduler({ repaint, visibleVerifyMs: Infinity });
+      s.onVisible();
+      vi.advanceTimersByTime(VISIBLE_VERIFY_MS_DEFAULT * 3);
+      expect(repaints).toEqual(['visible']);
+      s.dispose();
     });
   });
 

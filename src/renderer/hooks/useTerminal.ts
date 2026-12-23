@@ -5428,7 +5428,14 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // fit() resizes unconditionally (no last-sent dedup), and the daemon
     // drops the SIGWINCH when the geometry is already ours, so this is free
     // when nothing changed.
-    if (refit) fit();
+    if (refit) {
+      fit();
+      // The window itself just reappeared: the compositor may still hold a
+      // stale frame from when it was hidden/minimized. A visible repaint (plus
+      // its delayed verify) repairs it — same staleness argument as a
+      // workspace switch, which the visibility effect above already covers.
+      glyphRepaintRef.current?.onVisible();
+    }
   }, [ptyId, isVisible, docVisible, windowDisplayed, fit]);
 
   const getSearchDecorations = useCallback(() => {
