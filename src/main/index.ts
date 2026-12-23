@@ -353,6 +353,12 @@ markBoot('imports-done');
 // on non-ASCII locales (e.g. Korean Windows where cp949 garbles console output).
 app.commandLine.appendSwitch('lang', 'en-US');
 
+// Windows occlusion tracking pauses painting while the window is covered and
+// the revealed area can keep stale pixels (partial stale regions after
+// window/workspace switches). This app has no use for occlusion-based
+// throttling; off keeps every surface painting.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 // Handle Squirrel installer events.
 // We must run Update.exe to create/remove shortcuts, then exit cleanly.
 // The original electron-squirrel-startup had a race between its async

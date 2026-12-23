@@ -359,12 +359,14 @@ describe('glyphRepaint scheduler', () => {
       expect(repaints).toEqual(['visible', 'visible']);
     });
 
-    it('schedules one visible-verify after the reveal repaint', () => {
+    it('schedules verify repaints after the reveal repaint', () => {
       const s = createGlyphRepaintScheduler({ repaint });
       s.onVisible();
       expect(repaints).toEqual(['visible']);
       vi.advanceTimersByTime(VISIBLE_VERIFY_MS_DEFAULT);
       expect(repaints).toEqual(['visible', 'visible-verify']);
+      vi.advanceTimersByTime(VISIBLE_VERIFY_MS_DEFAULT * 2);
+      expect(repaints).toEqual(['visible', 'visible-verify', 'visible-verify']);
       s.dispose();
     });
 

@@ -293,9 +293,16 @@ export function createGlyphRepaintScheduler(
       repaint('visible');
       if (visibleVerifyEnabled) {
         if (visibleVerifyTimer) clearTimeout(visibleVerifyTimer);
+        // Two verifies: the reveal raster can race more than once (the first
+        // refresh may itself paint the frame the compositor then swaps out).
+        // A later reveal replaces both timers, so one verify is in flight.
         visibleVerifyTimer = setTimeout(() => {
-          visibleVerifyTimer = null;
-          if (!disposed) repaint('visible-verify');
+          if (disposed) return;
+          repaint('visible-verify');
+          visibleVerifyTimer = setTimeout(() => {
+            visibleVerifyTimer = null;
+            if (!disposed) repaint('visible-verify');
+          }, visibleVerifyMs * 2);
         }, visibleVerifyMs);
       }
     },
