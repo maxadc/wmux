@@ -516,6 +516,14 @@ declare global {
         codeServer: (target: string, port?: number, stop?: boolean, install?: boolean) => Promise<
           { ok: true; url?: string; password?: string } | { ok: false; error: string }
         >;
+        /** Upload the clipboard image to the remote's /tmp/wmux-shots/. */
+        uploadClipboardToSsh: (target: string, port?: number) => Promise<
+          { ok: true; path: string } | { ok: false; error: string }
+        >;
+        /** Upload a local file to the remote's /tmp/wmux-shots/. */
+        uploadFileToSsh: (target: string, port: number | undefined, localPath: string) => Promise<
+          { ok: true; path: string } | { ok: false; error: string }
+        >;
         /** Subscribe to remote edit requests; returns an unsubscribe. */
         onEditRequest: (listener: (req: { target: string; path: string }) => void) => () => void;
         /** Bootstraps the FIRST pane of a NEW workspace on `hostId` (#1001).

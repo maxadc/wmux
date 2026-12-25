@@ -1121,6 +1121,7 @@ export const en = {
   'pane.newSshTerminal': 'New SSH terminal…',
   'pane.newSshTerminalPrompt': 'Enter SSH target (e.g. root@192.168.1.254)',
   'pane.openCodeServer': 'Open code-server…',
+  'pane.uploadClipboardSsh': 'Upload clipboard screenshot to remote…',
   'pane.codeServerPassword': 'code-server password',
   'pane.editChooserPrompt': 'Choose how to open:',
   'pane.editChooserCancel': 'Cancel',

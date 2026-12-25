@@ -897,6 +897,29 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
     void bridge?.codeServer?.(target, port, false, false).then(finish).catch(() => pushToast({ message: 'code-server failed', level: 'error' }));
   }, [addBrowserSurface, pane.id, workspace, t]);
 
+  // Upload the clipboard screenshot to this workspace's SSH target so a
+  // remote TUI (opencode & friends) can receive it; toast the remote path.
+  const handleUploadClipboardToSsh = useCallback(() => {
+    const live = useStore.getState().workspaces.find((w) => w.id === workspace.id) ?? workspace;
+    const target = live.profile?.sshTarget;
+    if (!target) { pushToast({ message: t('pane.newSshTerminalPrompt'), level: 'error' }); return; }
+    const port = live.profile?.sshPort ?? parseSshPort(live.profile?.defaultPaneCommand);
+    const bridge = (window.electronAPI as any)?.remote;
+    void bridge?.uploadClipboardToSsh?.(target, port)
+      .then((res: { ok: boolean; path?: string; error?: string }) => {
+        if (res?.ok && res.path) {
+          pushToast({ message: res.path, level: 'info' });
+          // Type the path into this pane's terminal so the user can paste it
+          // straight into the remote TUI with one more Ctrl+V.
+          const ptyId = pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.ptyId;
+          if (ptyId) { try { window.electronAPI.pty.write(ptyId, res.path); } catch { /* pane gone */ } }
+        } else {
+          pushToast({ message: res?.error || 'upload failed', level: 'error' });
+        }
+      })
+      .catch(() => pushToast({ message: 'upload failed', level: 'error' }));
+  }, [pane.id, pane.surfaces, pane.activeSurfaceId, workspace, t]);
+
   // Never delegated to the external backend: the OS browser cannot honour
   // "private", so a private tab always opens in the app's own webview.
   const handleAddPrivateBrowser = useCallback(() => {
@@ -1513,6 +1536,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
         onSplitVerticalRemote={handleSplitRemoteVertical}
         onAddSshTerminal={handleAddSshTerminal}
         onOpenCodeServer={handleOpenCodeServer}
+        onUploadClipboardToSsh={handleUploadClipboardToSsh}
       />
       </div>
       {split && (

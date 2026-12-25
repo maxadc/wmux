@@ -1100,6 +1100,10 @@ export const IPC = {
   SSH_OPEN_EXTERNAL: 'ssh:open-external',
   // Run/tunnel code-server on a plain SSH target.
   SSH_CODE_SERVER: 'ssh:code-server',
+  // Upload a local image (clipboard screenshot or a dropped file) to the
+  // remote's /tmp/wmux-shots/ over the ssh channel; returns the remote path.
+  SSH_UPLOAD_CLIPBOARD: 'ssh:upload-clipboard',
+  SSH_UPLOAD_LOCAL_FILE: 'ssh:upload-local-file',
   // Bootstrap the FIRST pane of a NEW workspace on a remote host (#1001):
   // the desktop mints the workspace id and hands it to `POST /api/sessions`
   // as an operator-authenticated caller (WebTerminalServer.rejectWorkspaceId's

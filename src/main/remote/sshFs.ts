@@ -294,3 +294,30 @@ export async function sshWriteFile(target: string, file: string, content: string
     input: script,
   });
 }
+
+/**
+ * Write binary content to a remote file over SSH (creates/overwrites). Same
+ * base64-in-script transport as sshWriteFile, so images travel byte-exact.
+ * The content is base64'd here (callers pass a Buffer); a mkdir -p of the
+ * file's directory keeps a fresh /tmp/wmux-shots/ working.
+ */
+export async function sshWriteFileBytes(target: string, file: string, content: Buffer, opts?: { port?: number; timeoutMs?: number; maxBytes?: number }): Promise<void> {
+  sanitizeTarget(target);
+  sanitizeTarget(file);
+  const timeoutMs = opts?.timeoutMs ?? 15000;
+  const maxBytes = opts?.maxBytes ?? 20 * 1024 * 1024;
+  if (content.length > maxBytes) throw new Error(`ssh upload too large: ${content.length} bytes`);
+  const args = [...sshBackgroundArgs(target, opts), 'bash', '-s'];
+  const script = [
+    `P=$(printf %s '${b64(file)}' | base64 -d)`,
+    `mkdir -p "$(dirname "$P")"`,
+    // base64 text is pure ASCII — safe as a literal, no outer encoding needed.
+    `printf %s '${content.toString('base64')}' | base64 -d > "$P"`,
+  ].join('\n');
+  await execFileText('ssh', args, {
+    timeout: timeoutMs + 2000,
+    windowsHide: true,
+    maxBuffer: 64 * 1024,
+    input: script,
+  });
+}

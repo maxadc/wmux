@@ -428,6 +428,8 @@ interface SurfaceTabsProps {
   /** Open a plain SSH terminal (no remote wmux) in this pane. */
   onAddSshTerminal?: () => void;
   onOpenCodeServer?: () => void;
+  /** Upload the clipboard image to this workspace's SSH target. */
+  onUploadClipboardToSsh?: () => void;
   /**
    * How the pane-action cluster renders. Pane.tsx owns this because it is the
    * Settings toggle AND the width check — the cluster is fixed-width and
@@ -461,6 +463,7 @@ export default function SurfaceTabs({
   onAddRemote,
   onAddSshTerminal,
   onOpenCodeServer,
+  onUploadClipboardToSsh,
   onSplitHorizontalRemote,
   onSplitVerticalRemote,
   actionsMode,
@@ -1073,6 +1076,12 @@ export default function SurfaceTabs({
       icon: <IconExternalLink size={14} />,
       onSelect: onOpenCodeServer,
     }] : []),
+    ...(onUploadClipboardToSsh ? [{
+      key: 'upload-clipboard-ssh',
+      label: t('pane.uploadClipboardSsh'),
+      icon: <IconExternalLink size={14} />,
+      onSelect: onUploadClipboardToSsh,
+    }] : []),
     ...(onSplitHorizontalRemote ? [{
       key: 'split-right-remote',
       label: t('pane.splitRightRemote'),
@@ -1155,7 +1164,7 @@ export default function SurfaceTabs({
       onSelect: () => { useStore.getState().snapToLayoutTemplate(tmpl.id); },
     })),
   ].filter((item) => !shadow || !(HIDDEN_ON_SHADOW.has(item.key) || item.key.startsWith('snap-'))), [
-    t, onSplitHorizontal, onSplitVertical, moveTabItems, onAddBrowser, newBrowserLabel, onAddPrivateBrowser, chromeProfile.mainItems, browserPolicy.mainItems, onAddRemote, onAddSshTerminal, onOpenCodeServer,
+    t, onSplitHorizontal, onSplitVertical, moveTabItems, onAddBrowser, newBrowserLabel, onAddPrivateBrowser, chromeProfile.mainItems, browserPolicy.mainItems, onAddRemote, onAddSshTerminal, onOpenCodeServer, onUploadClipboardToSsh,
     onSplitHorizontalRemote, onSplitVerticalRemote, startPaneRename,
     menuTabSurface, startRename, canLinkRemote, canShareRemote, sharePeers, paneMuted, togglePaneMuted, continueAccount.mainItems, continueInAgentItems, claudeRewindItems, fenceItems, handItems,
     stashChord, stashDisabled, stashTooltip, stashThisPane, isZoomed, toggleZoom,

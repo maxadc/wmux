@@ -2537,7 +2537,7 @@ button.wmux-fleet-device-fold:hover, button.wmux-fleet-device-fold[aria-selected
  * seam on its pane side, like the dock; its header is the 40px chrome row and
  * ends on the same line as the pane tab strip and the dock header. Selection
  * is a fill, never a side bar. */
-.wmux-filetree { background: var(--bg-base); box-shadow: inset 1px 0 0 var(--stroke); font-size: 13px; color: var(--text-sub); }
+.wmux-filetree { background: var(--bg-base); box-shadow: inset 1px 0 0 var(--stroke); font-size: 19.5px; color: var(--text-sub); }
 .wmux-shell-body.flex-row-reverse .wmux-filetree { box-shadow: inset -1px 0 0 var(--stroke); }
 .wmux-filetree-header {
   display: flex; align-items: center; gap: 4px; flex-shrink: 0;
@@ -2552,7 +2552,7 @@ button.wmux-fleet-device-fold:hover, button.wmux-fleet-device-fold[aria-selected
 .wmux-filetree-action:hover:not(:disabled) { background: var(--hover-fill); color: var(--text-main); }
 .wmux-filetree-action:disabled { opacity: 0.4; }
 .wmux-filetree-row {
-  display: flex; align-items: center; gap: 4px; width: calc(100% - 8px); height: 24px;
+  display: flex; align-items: center; gap: 4px; width: calc(100% - 8px); height: 36px;
   margin: 0 4px; padding-right: 6px; border-radius: 6px; text-align: left; white-space: nowrap;
   color: var(--text-sub);
 }
@@ -2560,7 +2560,7 @@ button.wmux-fleet-device-fold:hover, button.wmux-fleet-device-fold[aria-selected
 .wmux-filetree-row[aria-selected="true"] { background: var(--selection); color: var(--text-main); }
 .wmux-filetree-chevron { display: inline-flex; flex-shrink: 0; color: var(--text-muted); transition: transform 120ms ease; }
 .wmux-filetree-icon { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
-.wmux-filetree-meta { color: var(--text-muted); font-size: 11px; }
+.wmux-filetree-meta { color: var(--text-muted); font-size: 16.5px; }
 .wmux-filetree-filter { display: flex; align-items: center; gap: 4px; flex-shrink: 0; padding: 8px 8px 4px; }
 /* A matched part of a name: emphasis by weight and ink, no wash. */
 .wmux-filetree-match { background: transparent; color: var(--text-main); font-weight: 600; }
@@ -2570,7 +2570,7 @@ button.wmux-fleet-device-fold:hover, button.wmux-fleet-device-fold[aria-selected
 }
 .wmux-filetree-menu > button {
   margin: 0 4px; padding: 6px 10px; border-radius: 6px; text-align: left;
-  font-size: 13px; color: var(--text-main);
+  font-size: 19.5px; color: var(--text-main);
 }
 .wmux-filetree-menu > button:hover { background: var(--hover-fill); }
 .wmux-sidebar-section { margin: 0 12px 6px; padding: 0 4px 0 10px; border-radius: 6px; }

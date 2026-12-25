@@ -185,7 +185,7 @@ function fileManagerKey(): 'workspace.finder' | 'workspace.fileExplorer' | 'work
   return 'workspace.fileManager';
 }
 
-const INDENT = 12;
+const INDENT = 18;
 
 /** The name with the query's first occurrence emphasised. */
 function NameWithMatch({ name, query }: { name: string; query: string }) {
@@ -248,10 +248,10 @@ function TreeItem({
           className="wmux-filetree-chevron"
           style={{ transform: node.isExpanded ? 'rotate(90deg)' : undefined, visibility: node.isDirectory ? undefined : 'hidden' }}
         >
-          <IconChevron size={12} />
+          <IconChevron size={18} />
         </span>
         <span className="wmux-filetree-icon">
-          {node.isDirectory ? <IconFolder size={14} /> : <IconFile size={14} />}
+          {node.isDirectory ? <IconFolder size={21} /> : <IconFile size={21} />}
         </span>
         <span className="truncate">{node.matched ? <NameWithMatch name={node.name} query={query} /> : node.name}</span>
         {node.isSymlink && <span className="wmux-filetree-meta">&rarr;</span>}
@@ -588,7 +588,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
           data-file-tree-filter-toggle
           {...tokenAttrs('textMuted', 'text')}
         >
-          <IconSearch size={14} />
+          <IconSearch size={21} />
         </button>
         <button
           type="button"
@@ -598,7 +598,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
           aria-label={t('filetree.refresh')}
           disabled={!root}
         >
-          <IconRefresh size={14} />
+          <IconRefresh size={21} />
         </button>
         {/* The column's own way out: the agent bar's Files button is not on
             screen while the bar is off or a remote workspace is shown. */}
@@ -610,7 +610,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
           aria-label={t('filetree.toggleHide')}
           data-file-tree-close
         >
-          <IconX size={14} />
+          <IconX size={21} />
         </button>
       </div>
 
@@ -628,7 +628,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
             onBlur={() => { if (!query.trim()) setFilterOpen(false); }}
             placeholder={t('filetree.filterPlaceholder')}
             aria-label={t('filetree.filter')}
-            className="ui-input h-8 text-[13px] flex-1 min-w-0"
+            className="ui-input h-8 text-[19.5px] flex-1 min-w-0"
             spellCheck={false}
             data-file-tree-filter
           />
@@ -641,7 +641,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
               title={t('filetree.clearFilter')}
               aria-label={t('filetree.clearFilter')}
             >
-              <IconX size={12} />
+              <IconX size={18} />
             </button>
           )}
         </div>

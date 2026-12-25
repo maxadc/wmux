@@ -107,6 +107,7 @@ import { useIpc } from '../../hooks/useIpc';
 import type { SessionData, PaneLeaf, Pane, StashedPane, Surface, Workspace } from '../../../shared/types';
 import { FIRST_RUN_REOPEN_EVENT } from '../../../shared/firstRun';
 import { isFileDrag } from '../../../shared/dragDrop';
+import { parseSshPort } from '../../../shared/sshLaunch';
 import { terminalRegistry, watchColdFramePersistence } from '../../hooks/useTerminal';
 import { watchScrollbackBookmarks } from '../Terminal/scrollbackBookmarks';
 import { clearPersistedColdFrames, restoreColdFrames } from '../../terminal/coldFrame';
@@ -1192,6 +1193,30 @@ export default function AppLayout() {
         if (!deliverMirrorDrop(activeSurface.id, registerDrop)) {
           showRemoteSendNotice('not-connected', translate('remote.hostFallback'));
         }
+        return;
+      }
+
+      // Plain-SSH pane: the shell lives on the remote, so a local path typed
+      // there means nothing. Upload each dropped file to the remote's
+      // /tmp/wmux-shots/ and type the REMOTE path instead.
+      const sshTarget = ws.profile?.sshTarget;
+      const sshBridge = (window.electronAPI as { remote?: { uploadFileToSsh?: (t: string, p: number | undefined, lp: string) => Promise<{ ok: boolean; path?: string; error?: string }> } })?.remote;
+      if (sshTarget && sshBridge?.uploadFileToSsh && activeSurface.ptyId) {
+        const port = ws.profile?.sshPort ?? parseSshPort(ws.profile?.defaultPaneCommand);
+        void (async () => {
+          const remotePaths: string[] = [];
+          for (const p of paths) {
+            const res = await sshBridge.uploadFileToSsh!(sshTarget, port, p).catch(() => null);
+            if (res?.ok && res.path) remotePaths.push(res.path);
+          }
+          if (remotePaths.length === 0) return;
+          const text = remotePaths.map((p) => (p.includes(' ') ? `"${p}"` : p)).join(' ');
+          await pastePtyChunked(
+            (d) => window.electronAPI.pty.write(activeSurface.ptyId!, d),
+            text,
+            null,
+          ).catch((err) => console.error('[wmux:drag-drop] ssh upload paste failed:', err));
+        })();
         return;
       }
 

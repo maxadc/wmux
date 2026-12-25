@@ -1938,6 +1938,7 @@ export const zh = {
   'pane.newSshTerminal': '新建 SSH 终端…',
   'pane.newSshTerminalPrompt': '输入 SSH 目标（例如 root@192.168.1.254）',
   'pane.openCodeServer': '打开 code-server…',
+  'pane.uploadClipboardSsh': '上传剪贴板截图到远端…',
   'pane.codeServerPassword': 'code-server 密码',
   'pane.editChooserPrompt': '选择打开方式：',
   'pane.editChooserCancel': '取消',

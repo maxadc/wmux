@@ -48,7 +48,7 @@ import { normalizeWorkspaceColor } from '../../../shared/workspaceColors';
 import { DEVICE_KIND_HEADER } from '../../../shared/web';
 import { HostStatusProber, combineHostStatus } from '../../remote/hostStatus';
 import { RemoteBodyTooLargeError, readBoundedJson } from '../../remote/readBoundedJson';
-import { sshReadDir, sshReadFile, sshWriteFile, sshEnsureOsc7Rc, sanitizeVerb } from '../../remote/sshFs';
+import { sshReadDir, sshReadFile, sshWriteFile, sshWriteFileBytes, sshEnsureOsc7Rc, sanitizeVerb } from '../../remote/sshFs';
 import { startEditWatcher, stopEditWatcher, stopAllEditWatchers } from '../../remote/sshEditWatcher';
 import { openExternalEdit, stopAllExternalEdits } from '../../remote/sshExternalEdit';
 import { startCodeServer, stopCodeServer, stopAllCodeServers } from '../../remote/sshCodeServer';
@@ -1017,6 +1017,60 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
       }
     }));
 
+  // Upload local images to the remote's /tmp/wmux-shots/ so a remote TUI
+  // (opencode & friends) can receive Windows screenshots: the clipboard one
+  // and a dropped file. Returns the remote path for the user to paste.
+  const uploadToRemoteShots = async (
+    target: string,
+    sshPort: number | undefined,
+    buf: Buffer,
+    name: string,
+  ): Promise<{ ok: true; path: string } | { ok: false; error: string }> => {
+    const safeName = name.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'file.png';
+    const remote = `/tmp/wmux-shots/${Date.now().toString(36)}-${safeName}`;
+    try {
+      await sshWriteFileBytes(target, remote, buf, sshPort ? { port: sshPort } : undefined);
+      return { ok: true, path: remote };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'upload failed' };
+    }
+  };
+
+  ipcMain.removeHandler(IPC.SSH_UPLOAD_CLIPBOARD);
+  ipcMain.handle(IPC.SSH_UPLOAD_CLIPBOARD, wrapHandler(IPC.SSH_UPLOAD_CLIPBOARD,
+    async (
+      _e: IpcMainInvokeEvent,
+      target: unknown,
+      port?: unknown,
+    ): Promise<{ ok: true; path: string } | { ok: false; error: string }> => {
+      const safeTarget = assertString(target, 'target');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      const png = await readClipboardPng();
+      if (!png) return { ok: false, error: 'clipboard has no image' };
+      return uploadToRemoteShots(safeTarget, sshPort, png, 'clipboard.png');
+    }));
+
+  ipcMain.removeHandler(IPC.SSH_UPLOAD_LOCAL_FILE);
+  ipcMain.handle(IPC.SSH_UPLOAD_LOCAL_FILE, wrapHandler(IPC.SSH_UPLOAD_LOCAL_FILE,
+    async (
+      _e: IpcMainInvokeEvent,
+      target: unknown,
+      port: unknown,
+      localPath: unknown,
+    ): Promise<{ ok: true; path: string } | { ok: false; error: string }> => {
+      const safeTarget = assertString(target, 'target');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      const lp = assertString(localPath, 'localPath');
+      const fs = await import('fs');
+      let buf: Buffer;
+      try {
+        buf = fs.readFileSync(lp);
+      } catch {
+        return { ok: false, error: `cannot read ${lp}` };
+      }
+      return uploadToRemoteShots(safeTarget, sshPort, buf, path.basename(lp));
+    }));
+
   ipcMain.removeHandler(IPC.REMOTE_WORKSPACE_CREATE);
   ipcMain.handle(IPC.REMOTE_WORKSPACE_CREATE, wrapHandler(IPC.REMOTE_WORKSPACE_CREATE,
     async (
@@ -1550,6 +1604,8 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
     ipcMain.removeHandler(IPC.SSH_EDIT_WATCHER_STOP);
     ipcMain.removeHandler(IPC.SSH_OPEN_EXTERNAL);
     ipcMain.removeHandler(IPC.SSH_CODE_SERVER);
+    ipcMain.removeHandler(IPC.SSH_UPLOAD_CLIPBOARD);
+    ipcMain.removeHandler(IPC.SSH_UPLOAD_LOCAL_FILE);
     stopAllEditWatchers();
     stopAllExternalEdits();
     stopAllCodeServers();

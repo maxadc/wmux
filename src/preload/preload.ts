@@ -3073,6 +3073,16 @@ document.addEventListener('DOMContentLoaded', () => {
     ipcRenderer.invoke(IPC.SSH_CODE_SERVER, target, port, stop, install) as Promise<
       { ok: true; url?: string; password?: string } | { ok: false; error: string }
     >,
+  /** Upload the clipboard image to the remote's /tmp/wmux-shots/; returns its remote path. */
+  uploadClipboardToSsh: (target: string, port?: number) =>
+    ipcRenderer.invoke(IPC.SSH_UPLOAD_CLIPBOARD, target, port) as Promise<
+      { ok: true; path: string } | { ok: false; error: string }
+    >,
+  /** Upload a local file to the remote's /tmp/wmux-shots/; returns its remote path. */
+  uploadFileToSsh: (target: string, port: number | undefined, localPath: string) =>
+    ipcRenderer.invoke(IPC.SSH_UPLOAD_LOCAL_FILE, target, port, localPath) as Promise<
+      { ok: true; path: string } | { ok: false; error: string }
+    >,
   /** A remote `code <file>` shim queued an edit request for this target. */
   onEditRequest: (listener: (req: { target: string; path: string }) => void) => {
     const wrapped = (_e: unknown, req: { target: string; path: string }) => listener(req);
