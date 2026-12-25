@@ -118,6 +118,10 @@ declare global {
         readDir: (dirPath: string) => Promise<{ name: string; path: string; isDirectory: boolean; isSymlink: boolean }[]>;
         readFile: (filePath: string) => Promise<string | null>;
         writeFile: (filePath: string, content: string) => Promise<boolean>;
+        /** Copy clipboard-pasted source paths into `destDir` on this machine. */
+        pasteFiles?: (items: { src: string; name?: string }[], destDir: string) => Promise<
+          { ok: true; dests: string[] } | { ok: false; error: string }
+        >;
         watch: (dirPath: string) => Promise<boolean>;
         unwatch: (dirPath: string) => Promise<void>;
         onChanged: (callback: (dirPath: string) => void) => () => void;
@@ -490,6 +494,10 @@ declare global {
           | { ok: true; listing: RemoteFsListing }
           | { ok: false; error: string; reason?: RemoteErrorReason }
         >;
+        /** Write local source files into `destDir` on a paired host (file-tree paste). */
+        pasteFiles?: (hostId: string, items: { src: string; name?: string }[], destDir: string) => Promise<
+          { ok: true; dests: string[] } | { ok: false; error: string }
+        >;
         /** One directory on a plain SSH target (no remote wmux). */
         readDirectorySsh: (target: string, dir: string, port?: number) => Promise<
           | { ok: true; listing: RemoteFsListing }
@@ -504,6 +512,10 @@ declare global {
         /** Write text content to a remote file over plain SSH. */
         writeSshFile: (target: string, file: string, content: string, port?: number) => Promise<
           { ok: true } | { ok: false; error: string }
+        >;
+        /** Upload local source files into a directory on a plain SSH target. */
+        pasteFilesSsh?: (target: string, items: { src: string; name?: string }[], destDir: string, port?: number) => Promise<
+          { ok: true; dests: string[] } | { ok: false; error: string }
         >;
         /** Watch ~/.wmux-edit-req on the remote for `code <file>` requests. */
         startEditWatcher: (target: string, port?: number) => Promise<{ ok: true }>;
@@ -640,6 +652,8 @@ declare global {
       readText: () => Promise<string>;
       readImage: (ptyId?: string) => Promise<string | null>;
       hasImage: () => Promise<boolean>;
+      /** Absolute paths of the files/folders copied to the clipboard. Desktop only. */
+      readFiles?: () => Promise<string[]>;
       /** `ssh` when the pane's foreground is a remote session, else null. Desktop only. */
       paneRemoteShell?: (ptyId: string) => Promise<string | null>;
       /** Write text main takes back off after `ttlMs` or on quit, if still there. */

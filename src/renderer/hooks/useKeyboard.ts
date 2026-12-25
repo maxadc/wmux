@@ -639,6 +639,12 @@ export function useKeyboard() {
       // Toggle: one press starts dictating into the focused pane, the next
       // stops and pastes the text (no Enter).
       dictatePane: dictateIntoActivePane,
+      // Screenshot hand-off to a remote TUI: the focused pane's workspace
+      // target uploads the clipboard image; the pane toasts the remote path
+      // and types it into the terminal.
+      uploadClipboardToSsh: () => {
+        document.dispatchEvent(new CustomEvent('wmux:upload-clipboard-ssh'));
+      },
       // No default key (UNBOUND_SHORTCUTS) — these run only once the user
       // binds one, from the command palette or Settings → Shortcuts. Each
       // runs exactly what its palette row runs.

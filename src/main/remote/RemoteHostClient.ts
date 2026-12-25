@@ -838,6 +838,33 @@ export class RemoteHostClient implements RemotePaneEvents {
     return { ok: true, path: (body as { path?: unknown } | null)?.path };
   }
 
+  /**
+   * Write one file into an arbitrary directory on the host (file-tree paste):
+   * `POST /api/fs/write-file?dir=…&name=…` with the raw bytes. The host picks
+   * the first unused name (a collision appends -1/-2/…) and answers the final
+   * path. Same auth latch and bounds as upload.
+   */
+  async writeFile(dir: string, name: string, bytes: Uint8Array): Promise<RemoteUploadResult> {
+    this.assertSecure('writeFile');
+    if (this.authRejected) throw new RemoteAuthRejectedError('writeFile');
+    const query = new URLSearchParams({ dir, name });
+    const res = await this.fetchImpl(`${this.host.origin}/api/fs/write-file?${query.toString()}`, {
+      method: 'POST',
+      headers: { ...this.authHeaders(), 'Content-Type': 'application/octet-stream' },
+      // Sent as is, not copied: the bytes come from a file or clipboard read, never a shared buffer.
+      body: bytes as Uint8Array<ArrayBuffer>,
+      redirect: 'error',
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const body = await readErrorBody(res);
+      if (isCredentialRejection(res.status, body)) throw this.rejected('writeFile');
+      return { ok: false, status: res.status, error: typeof body?.error === 'string' ? body.error : '' };
+    }
+    const body = await readBoundedJson(res, REMOTE_LIMITS.smallBodyBytes).catch(() => null);
+    return { ok: true, path: (body as { path?: unknown } | null)?.path };
+  }
+
   write(attachId: string, utf8: string): Promise<void> {
     // The host has refused this credential: nothing typed can reach it until
     // the host is paired again (which builds a fresh client).

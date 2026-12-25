@@ -317,6 +317,41 @@ export function registerClipboardHandlers(
     });
   }));
 
+  // Absolute paths of the files/folders on the clipboard (file-tree paste).
+  // Windows enumerates every CF_HDROP entry via PowerShell; macOS resolves the
+  // Finder furl (first item only — same limit as terminal file paste); other
+  // platforms fall back to Electron's primary filename.
+  ipcMain.removeHandler(IPC.CLIPBOARD_READ_FILES);
+  ipcMain.handle(IPC.CLIPBOARD_READ_FILES, wrapHandler(IPC.CLIPBOARD_READ_FILES, async (): Promise<string[]> => {
+    const out: string[] = [];
+    if (process.platform === 'win32') {
+      try {
+        const stdout = await new Promise<string>((resolve, reject) => {
+          execFile(
+            'powershell.exe',
+            ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Format FileDropList'],
+            { windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024 },
+            (err, so) => (err ? reject(err) : resolve(String(so))),
+          );
+        });
+        for (const line of stdout.split(/\r?\n/)) {
+          const p = line.trim().replace(/^"|"$/g, '');
+          if (p && p.length <= 4096 && path.isAbsolute(p)) out.push(p);
+        }
+      } catch {
+        return [];
+      }
+    } else if (process.platform === 'darwin') {
+      const furl = await readFileUrlFromPasteboard().catch(() => null);
+      // The symbol sentinel never reaches a string branch; typeof alone excludes it.
+      if (typeof furl === 'string' && furl.length <= 4096) out.push(furl);
+    } else {
+      const name = (clipboard as { readFilename?: () => string }).readFilename?.() ?? '';
+      if (name && name.length <= 4096) out.push(name);
+    }
+    return out.slice(0, 200);
+  }));
+
   ipcMain.handle(IPC.CLIPBOARD_PANE_REMOTE_SHELL, wrapHandler(IPC.CLIPBOARD_PANE_REMOTE_SHELL, (_event: Electron.IpcMainInvokeEvent, ptyId?: unknown) => {
     return paneRemoteShell(ptyId, opts.shellPidFor);
   }));

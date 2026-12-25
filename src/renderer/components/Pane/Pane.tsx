@@ -504,6 +504,10 @@ export function planAutoResume(args: {
 // 500 ms — the broadcast arrives in one synchronous sweep).
 let lastEditRequestKey = '';
 let lastEditRequestAt = 0;
+// Same guard for the clipboard-upload shortcut: every mounted Pane hears the
+// event; only the first one for a given target acts.
+let lastUploadKey = '';
+let lastUploadAt = 0;
 
 export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVisible = true, isZoomHidden = false, corners }: PaneProps) {
   const t = useT();
@@ -919,6 +923,24 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       })
       .catch(() => pushToast({ message: 'upload failed', level: 'error' }));
   }, [pane.id, pane.surfaces, pane.activeSurfaceId, workspace, t]);
+
+  // The Settings→Shortcuts keybinding (Ctrl+Shift+O default) dispatches this
+  // event; every mounted Pane hears it, so only the first one whose workspace
+  // has an SSH target acts (dedupe window like the edit-request guard).
+  useEffect(() => {
+    const onUpload = () => {
+      const live = useStore.getState().workspaces.find((w) => w.id === workspace.id) ?? workspace;
+      const target = live.profile?.sshTarget;
+      if (!target) return;
+      const now = Date.now();
+      if (target === lastUploadKey && now - lastUploadAt < 500) return;
+      lastUploadKey = target;
+      lastUploadAt = now;
+      handleUploadClipboardToSsh();
+    };
+    document.addEventListener('wmux:upload-clipboard-ssh', onUpload);
+    return () => { document.removeEventListener('wmux:upload-clipboard-ssh', onUpload); };
+  }, [handleUploadClipboardToSsh, workspace.id, workspace]);
 
   // Never delegated to the external backend: the OS browser cannot honour
   // "private", so a private tab always opens in the app's own webview.

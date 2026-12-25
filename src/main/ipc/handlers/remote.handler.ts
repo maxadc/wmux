@@ -31,6 +31,7 @@ import type { RemoteHostsStore } from '../../remote/RemoteHostsStore';
 import type { RemoteAttachmentsStore } from '../../remote/RemoteAttachmentsStore';
 import type { SshTunnelRegistry } from '../../remote/SshTunnelSupervisor';
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { addSshHost, observeSshHost, repairSshHost } from '../../remote/sshAddFlow';
@@ -951,6 +952,150 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'ssh write file failed' };
       }
+    }));
+
+  // File-tree paste onto a plain SSH target: each local source file is read
+  // here and written byte-exact into `destDir` (base64-in-script transport).
+  // A copied folder is walked: every regular file below it uploads with its
+  // path relative to the folder, so the folder lands folder-shaped (the
+  // transport mkdir -p's each file's directory). Limits: 500 files, depth 20,
+  // 50 MB per file; symlinks are not followed. Same names on the remote
+  // overwrite; images the renderer pastes carry a timestamped name.
+  const walkPasteFiles = async (dir: string, out: string[], depth: number): Promise<void> => {
+    if (out.length >= 500 || depth > 20) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      return; // unreadable folder: its files are simply not pasted
+    }
+    for (const ent of entries) {
+      if (out.length >= 500) return;
+      const full = path.join(dir, ent.name);
+      try {
+        if (ent.isDirectory()) await walkPasteFiles(full, out, depth + 1);
+        else if (ent.isFile()) out.push(full);
+      } catch {
+        /* unreadable entry: skip */
+      }
+    }
+  };
+  ipcMain.removeHandler(IPC.SSH_FS_PASTE_FILES);
+  ipcMain.handle(IPC.SSH_FS_PASTE_FILES, wrapHandler(IPC.SSH_FS_PASTE_FILES,
+    async (
+      _e: IpcMainInvokeEvent,
+      target: unknown,
+      items: unknown,
+      destDir: unknown,
+      port?: unknown,
+    ): Promise<{ ok: true; dests: string[] } | { ok: false; error: string }> => {
+      const safeTarget = assertString(target, 'target');
+      const safeDest = assertString(destDir, 'destDir');
+      const sshPort = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+      if (!Array.isArray(items) || items.length === 0 || items.length > 50) return { ok: false, error: 'invalid items' };
+      const dests: string[] = [];
+      let lastError = '';
+      const destBase = safeDest.replace(/[\\/]+$/, '');
+      const uploadOne = async (localPath: string, remoteName: string): Promise<void> => {
+        const stat = await fs.promises.stat(localPath);
+        if (!stat.isFile()) return;
+        if (stat.size > 50 * 1024 * 1024) { lastError = 'file too large'; return; }
+        const bytes = await fs.promises.readFile(localPath);
+        const remotePath = `${destBase}/${remoteName}`;
+        await sshWriteFileBytes(safeTarget, remotePath, bytes, sshPort ? { port: sshPort } : undefined);
+        dests.push(remotePath);
+      };
+      for (const raw of items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const it = raw as { src?: unknown; name?: unknown };
+        if (typeof it.src !== 'string' || !it.src || it.src.length > 4096) continue;
+        try {
+          const stat = await fs.promises.stat(it.src);
+          if (stat.isDirectory()) {
+            const files: string[] = [];
+            await walkPasteFiles(it.src, files, 0);
+            for (const file of files) {
+              try {
+                const rel = path.relative(it.src, file).split(path.sep).join('/');
+                await uploadOne(file, rel);
+              } catch (err) {
+                lastError = err instanceof Error ? err.message : 'ssh upload failed';
+              }
+            }
+            continue;
+          }
+          if (!stat.isFile()) continue;
+          const name = (typeof it.name === 'string' && it.name ? path.basename(it.name) : path.basename(it.src)).replace(/[/\\]/g, '_');
+          if (!name) continue;
+          await uploadOne(it.src, name);
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : 'ssh upload failed';
+        }
+      }
+      if (dests.length === 0) return { ok: false, error: lastError || 'nothing uploaded' };
+      return { ok: true, dests };
+    }));
+
+  // File-tree paste into a paired host: each local source file is written
+  // into `destDir` on the host through /api/fs/write-file (the directory the
+  // peer's file tree shows — not the uploads folder). A copied folder is
+  // walked: every file writes under its relative subpath. The host appends
+  // -1/-2/… on a name collision and answers the final path.
+  ipcMain.removeHandler(IPC.REMOTE_FS_PASTE_FILES);
+  ipcMain.handle(IPC.REMOTE_FS_PASTE_FILES, wrapHandler(IPC.REMOTE_FS_PASTE_FILES,
+    async (
+      _e: IpcMainInvokeEvent,
+      hostId: unknown,
+      items: unknown,
+      destDir: unknown,
+    ): Promise<{ ok: true; dests: string[] } | { ok: false; error: string }> => {
+      const id = assertString(hostId, 'hostId');
+      const safeDest = assertString(destDir, 'destDir');
+      if (!Array.isArray(items) || items.length === 0 || items.length > 50) return { ok: false, error: 'invalid items' };
+      const client = getOrCreateClient(id);
+      if (!client) return { ok: false, error: 'unknown host' };
+      const dests: string[] = [];
+      let lastError = '';
+      for (const raw of items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const it = raw as { src?: unknown; name?: unknown };
+        if (typeof it.src !== 'string' || !it.src || it.src.length > 4096) continue;
+        try {
+          const stat = await fs.promises.stat(it.src);
+          const writeOne = async (localPath: string, name: string): Promise<void> => {
+            const s = await fs.promises.stat(localPath);
+            if (!s.isFile()) return;
+            const bytes = await fs.promises.readFile(localPath);
+            const res = await client.writeFile(safeDest, name, bytes);
+            if (res.ok) {
+              if (typeof res.path === 'string' && res.path) dests.push(res.path);
+            } else {
+              lastError = res.error || `write failed: HTTP ${res.status}`;
+            }
+          };
+          if (stat.isDirectory()) {
+            const files: string[] = [];
+            await walkPasteFiles(it.src, files, 0);
+            for (const file of files) {
+              try {
+                await writeOne(file, path.relative(it.src, file).split(path.sep).join('/'));
+              } catch (err) {
+                lastError = err instanceof Error ? err.message : 'write failed';
+              }
+            }
+            continue;
+          }
+          if (!stat.isFile()) continue;
+          const name = (typeof it.name === 'string' && it.name ? path.basename(it.name) : path.basename(it.src))
+            .replace(/[/\\]/g, '_');
+          if (!name) continue;
+          await writeOne(it.src, name);
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : 'write failed';
+        }
+      }
+      if (dests.length === 0) return { ok: false, error: lastError || 'nothing written' };
+      return { ok: true, dests };
     }));
 
   ipcMain.removeHandler(IPC.SSH_EDIT_WATCHER_START);

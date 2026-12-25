@@ -68,6 +68,7 @@ export const SHORTCUT_ACTION_IDS = [
   'moveSurfaceRight', 'moveSurfaceDown',
   'multiTask', 'toggleToolbarPin', 'openWorktaskCleanup', 'showGitDiff',
   'renameTab', 'togglePluginsView', 'balanceLayout',
+  'uploadClipboardToSsh',
 ] as const;
 
 /**
@@ -245,6 +246,10 @@ export const WMUX_KEYMAP: readonly KeymapEntry[] = [
   // Enter: one press starts, the next stops and transcribes (Esc cancels).
   // ⌘⇧S on macOS. Not Ctrl+Shift+Space, quick launch's global hotkey.
   { action: 'dictatePane', combo: 'Ctrl+Shift+S', descriptionKey: 'settings.sc.dictatePane' },
+
+  // Upload the clipboard screenshot to the active workspace's SSH target
+  // (remote TUIs receive Windows screenshots through /tmp/wmux-shots/).
+  { action: 'uploadClipboardToSsh', combo: 'Ctrl+Shift+K', descriptionKey: 'settings.sc.uploadClipboardSsh' },
 
   // The default prefix trigger. Configured in Settings → Prefix mode.
   { action: 'prefix', combo: 'Ctrl+B', literalCtrl: true, descriptionKey: null },

@@ -3454,6 +3454,9 @@ export class WebTerminalServer {
       }
       return this.handleUpload(req, res, url, principal, extension.toLowerCase());
     }
+    if (req.method === 'POST' && p === '/api/fs/write-file') {
+      return this.handleFsWriteFile(req, res, url, principal);
+    }
     if (req.method === 'GET' && p === '/api/approvals') {
       return this.handleApprovalsList(res, principal, {
         ...clientCaps(req),
@@ -8428,6 +8431,122 @@ export class WebTerminalServer {
         }
         release();
         return this.json(res, 201, { path: full, expiresAt: now + UPLOAD_TTL_MS });
+      })();
+    });
+    req.on('error', () => {
+      aborted = true;
+      release();
+    });
+  }
+
+  // File-tree paste from a paired device: write the request body into
+  // `dir/name` on this machine — the directory the peer's file tree shows,
+  // not the uploads folder. Gated exactly like the upload routes (--allow-upload
+  // plus the input grant, a write route needs it for the same reason), with
+  // the same streaming cap and concurrency slot. A name collision appends
+  // -1/-2/… instead of overwriting; the final path goes back in the answer.
+  private handleFsWriteFile(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL,
+    principal: WebPrincipal,
+  ): void {
+    if (this.opts?.allowUpload !== true) {
+      return this.json(res, 403, {
+        error: 'uploads-disabled: server started without --allow-upload',
+      });
+    }
+    if (!this.mayInput(principal)) {
+      return this.refuseInput(res, principal, 'Writing a file requires input permission');
+    }
+    const dir = url.searchParams.get('dir') ?? '';
+    const name = url.searchParams.get('name') ?? '';
+    // The name may carry relative subpaths (a walked folder keeps its shape):
+    // separators inside are fine, absolute paths, '..', empty segments and
+    // control characters are not — nothing here can escape `dir`.
+    const segments = name.split(/[\\/]/);
+    const nameOk =
+      name.length > 0 && name.length <= 1024 &&
+      !name.startsWith('/') && !name.startsWith('\\') &&
+      !/[\x00-\x1f]/.test(name) &&
+      segments.every((seg) => seg.length > 0 && seg !== '..');
+    if (!dir || dir.length > 4096 || !nameOk) {
+      return this.json(res, 400, { error: 'invalid dir or name' });
+    }
+    const maxConcurrent = this.deps.uploadLimits?.maxConcurrent ?? MAX_CONCURRENT_UPLOADS;
+    if (this.inFlightUploads >= maxConcurrent) {
+      return this.json(res, 429, { error: 'too-many-uploads: try again in a moment' });
+    }
+    this.inFlightUploads += 1;
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      this.inFlightUploads -= 1;
+    };
+    req.on('close', release);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let aborted = false;
+    req.on('data', (chunk: Buffer) => {
+      if (aborted) return;
+      total += chunk.length;
+      if (total > MAX_UPLOAD_BYTES) {
+        aborted = true;
+        this.json(res, 413, { error: 'payload too large' });
+        req.destroy();
+        release();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      void (async () => {
+        // The grant is read again once the body is in, as the other write
+        // routes do: it may have been withdrawn while the bytes were arriving.
+        const fresh = await this.authenticate(req, url, false).catch(() => ({ ok: false as const }));
+        if (!fresh.ok || !sameCaller(principal, fresh.principal)) {
+          release();
+          return this.json(res, 401, { error: 'authorization-expired' });
+        }
+        if (!this.mayInput(fresh.principal)) {
+          release();
+          return this.refuseInput(res, fresh.principal, 'Input permission changed');
+        }
+        const body = Buffer.concat(chunks);
+        // Final remote path, filled by the collision loop below; read after it.
+        let written = '';
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+          // First unused name wins: 'wx' refuses to overwrite, a collision
+          // appends -1/-2/… to the file's own basename (subpaths keep their
+          // shape), a non-EEXIST failure propagates to the 500 below.
+          const dirPart = path.dirname(name);
+          const filePart = path.basename(name);
+          const ext = path.extname(filePart);
+          const stem = path.basename(filePart, ext);
+          let full = path.join(dir, name);
+          for (let i = 0; i <= 100; i++) {
+            try {
+              fs.writeFileSync(full, body, { mode: 0o600, flag: 'wx' });
+              written = full;
+              break;
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err;
+              full = path.join(dir, dirPart, `${stem}-${i + 1}${ext}`);
+            }
+          }
+          if (!written) {
+            release();
+            return this.json(res, 500, { error: 'write failed: name collisions exhausted' });
+          }
+        } catch (err) {
+          release();
+          return this.json(res, 500, { error: `write failed: ${errMsg(err)}` });
+        }
+        release();
+        return this.json(res, 201, { path: written });
       })();
     });
     req.on('error', () => {

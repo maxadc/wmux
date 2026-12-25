@@ -336,6 +336,51 @@ export function registerFsHandlers(): () => void {
     }
   }));
 
+  // File-tree paste: copy each source path (absolute, this machine) into
+  // `destDir` under `name` (or its basename), suffixed -1/-2/… on collision.
+  // Directories copy recursively; unreadable sources are skipped, and the
+  // call fails only when nothing at all could be copied.
+  ipcMain.removeHandler(IPC.FS_PASTE_FILES);
+  ipcMain.handle(IPC.FS_PASTE_FILES, wrapHandler(IPC.FS_PASTE_FILES,
+    async (
+      _event: Electron.IpcMainInvokeEvent,
+      items: unknown,
+      destDir: unknown,
+    ): Promise<{ ok: true; dests: string[] } | { ok: false; error: string }> => {
+      if (!Array.isArray(items) || items.length === 0 || items.length > 200) return { ok: false, error: 'invalid items' };
+      if (typeof destDir !== 'string' || !destDir) return { ok: false, error: 'invalid destDir' };
+      try {
+        const destStat = await fs.promises.stat(destDir);
+        if (!destStat.isDirectory()) return { ok: false, error: 'destDir is not a directory' };
+      } catch {
+        return { ok: false, error: 'destDir not found' };
+      }
+      const dests: string[] = [];
+      for (const raw of items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const it = raw as { src?: unknown; name?: unknown };
+        if (typeof it.src !== 'string' || !it.src || it.src.length > 4096) continue;
+        try {
+          const srcStat = await fs.promises.stat(it.src);
+          const base = typeof it.name === 'string' && it.name ? path.basename(it.name) : path.basename(it.src);
+          if (!base) continue;
+          // First unused destination name: a collision appends -1, -2, …
+          let dest = path.join(destDir, base);
+          const ext = path.extname(base);
+          const stem = path.basename(base, ext);
+          for (let i = 1; i <= 100; i++) {
+            try { await fs.promises.stat(dest); } catch { break; }
+            dest = path.join(destDir, `${stem}-${i}${ext}`);
+          }
+          if (srcStat.isDirectory()) await fs.promises.cp(it.src, dest, { recursive: true });
+          else await fs.promises.copyFile(it.src, dest);
+          dests.push(dest);
+        } catch { /* unreadable source: skip */ }
+      }
+      if (dests.length === 0) return { ok: false, error: 'nothing copied' };
+      return { ok: true, dests };
+    }));
+
   ipcMain.removeHandler(IPC.FS_WATCH);
   ipcMain.handle(IPC.FS_WATCH, wrapHandler(IPC.FS_WATCH, async (_event: Electron.IpcMainInvokeEvent, dirPath: string) => {
     const resolved = await resolveAccessiblePath(dirPath);

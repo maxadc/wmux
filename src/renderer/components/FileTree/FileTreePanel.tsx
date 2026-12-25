@@ -369,6 +369,8 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
   const [refreshKey, setRefreshKey] = useState(0);
   const treeRef = useRef<TreeNode[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  // The directory a paste lands in: the selected folder, else the tree root.
+  const selectedDirRef = useRef<string | null>(null);
   const [menu, setMenu] = useState<{ node: TreeNode; x: number; y: number } | null>(null);
 
   // Name filter. The field only exists while open; it opens from the header's
@@ -487,6 +489,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
 
   const toggleNode = useCallback(async (target: TreeNode) => {
     setSelectedPath(target.path);
+    selectedDirRef.current = target.path;
     if (target.isExpanded) {
       target.isExpanded = false;
       target.children = undefined;
@@ -511,6 +514,7 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
   const openFile = useCallback(
     (node: TreeNode) => {
       setSelectedPath(node.path);
+      selectedDirRef.current = null;
       if (!activeWorkspace) return;
       // Paired remote hosts open through the host API; a plain SSH target
       // opens the file in an SSH editor tab (read/write back over ssh).
@@ -526,6 +530,58 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
     [activeWorkspace, addEditorSurface, addPreviewSurface, remoteScope, sshTarget, sshPort],
   );
 
+  // Ctrl+V paste: a clipboard image becomes screenshot-<stamp>.png, copied
+  // files go in as-is. The landing folder is the selected directory, else the
+  // tree root. Routing follows the scope: this machine copies, a plain SSH
+  // target and a paired host receive uploads (their own landing rules).
+  const pasteFromClipboard = useCallback(async (destDir?: string) => {
+    // The landing folder is the file window's current directory: the selected
+    // folder wins, else the tree root. Never somewhere else.
+    const target = destDir || selectedDirRef.current || root;
+    if (!target) return;
+    const clip = window.clipboardAPI;
+    if (!clip) return;
+    const items: { src: string; name?: string }[] = [];
+    try {
+      if (await clip.hasImage?.()) {
+        const tmp = await clip.readImage();
+        if (tmp) {
+          const d = new Date();
+          const pad = (n: number) => String(n).padStart(2, '0');
+          const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+          items.push({ src: tmp, name: `screenshot-${stamp}.png` });
+        }
+      } else {
+        const paths = (await clip.readFiles?.()) ?? [];
+        for (const p of paths) items.push({ src: p });
+      }
+    } catch { /* clipboard unreadable — falls through to "nothing" */ }
+    const toast = (level: 'info' | 'warn', message: string) => useStore.getState().pushToast({ level, message });
+    if (items.length === 0) {
+      toast('info', t('filetree.pasteNothing'));
+      return;
+    }
+    try {
+      let res: { ok: true; dests: string[] } | { ok: false; error: string } | undefined;
+      if (remoteScope !== null) {
+        if (!hostIdForRemote) { toast('warn', t('filetree.pasteUnsupported')); return; }
+        res = await window.electronAPI?.remote?.pasteFiles?.(hostIdForRemote, items, target);
+      } else if (sshTarget) {
+        res = await window.electronAPI?.remote?.pasteFilesSsh?.(sshTarget, items, target, sshPort);
+      } else {
+        res = await window.electronAPI?.fs?.pasteFiles?.(items, target);
+      }
+      if (res?.ok) {
+        setRefreshKey((k) => k + 1);
+        toast('info', t('filetree.pasteDone', { count: res.dests.length }));
+      } else {
+        toast('warn', t('filetree.pasteFailed', { error: (res as { error?: string } | undefined)?.error ?? '' }));
+      }
+    } catch (err) {
+      toast('warn', t('filetree.pasteFailed', { error: err instanceof Error ? err.message : String(err) }));
+    }
+  }, [root, remoteScope, hostIdForRemote, sshTarget, sshPort, t]);
+
   // Main returns canonical paths (realpath), so the base for relative paths
   // is the parent of the listed entries, not the root string as given.
   const base = tree[0] ? dirname(tree[0].path) : root;
@@ -533,6 +589,8 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
   const openMenu = useCallback((node: TreeNode, e: React.MouseEvent) => {
     e.preventDefault();
     setSelectedPath(node.path);
+    // Right-clicking a folder selects it, so the menu's Paste lands there.
+    selectedDirRef.current = node.isDirectory ? node.path : null;
     setMenu({ node, x: e.clientX, y: e.clientY });
   }, []);
 
@@ -564,6 +622,14 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
       id="wmux-file-tree"
       data-file-tree
       data-file-tree-position={position}
+      onKeyDown={(e) => {
+        // Paste belongs to this column, not the app-global shortcut layer.
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+          e.preventDefault();
+          e.stopPropagation();
+          void pasteFromClipboard(selectedDirRef.current ?? undefined);
+        }
+      }}
       {...tokenAttrs('bgBase', 'bg')}
     >
       <FileTreeResizeHandle position={position} />
@@ -689,6 +755,14 @@ export default function FileTreePanel({ position }: FileTreePanelProps) {
           onMouseDown={(e) => e.stopPropagation()}
           data-file-tree-menu
         >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => runMenu(() => void pasteFromClipboard())}
+            data-file-tree-action="paste"
+          >
+            {t('filetree.menu.paste')}
+          </button>
           {!menu.node.isDirectory && remoteScope === null && !sshTarget && (
             <button type="button" role="menuitem" onClick={() => runMenu(() => openFile(menu.node))} data-file-tree-action="open">
               {t('filetree.menu.open')}

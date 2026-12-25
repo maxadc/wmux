@@ -1438,6 +1438,10 @@ const electronAPI = {
     readDir: (dirPath: string) => ipcRenderer.invoke(IPC.FS_READ_DIR, dirPath),
     readFile: (filePath: string) => ipcRenderer.invoke(IPC.FS_READ_FILE, filePath) as Promise<string | null>,
     writeFile: (filePath: string, content: string) => ipcRenderer.invoke(IPC.FS_WRITE_FILE, filePath, content) as Promise<boolean>,
+    pasteFiles: (items: { src: string; name?: string }[], destDir: string) =>
+      ipcRenderer.invoke(IPC.FS_PASTE_FILES, items, destDir) as Promise<
+        { ok: true; dests: string[] } | { ok: false; error: string }
+      >,
     watch: (dirPath: string) => ipcRenderer.invoke(IPC.FS_WATCH, dirPath),
     unwatch: (dirPath: string) => ipcRenderer.invoke(IPC.FS_UNWATCH, dirPath),
     onChanged: (callback: (dirPath: string) => void) => {
@@ -3045,6 +3049,11 @@ document.addEventListener('DOMContentLoaded', () => {
     ipcRenderer.invoke(IPC.REMOTE_FS_READ_DIR, hostId, dir) as Promise<
       { ok: true; listing: RemoteFsListing } | { ok: false; error: string; reason?: RemoteErrorReason }
     >,
+  /** Write local source files into `destDir` on a paired host (file-tree paste). */
+  pasteFiles: (hostId: string, items: { src: string; name?: string }[], destDir: string) =>
+    ipcRenderer.invoke(IPC.REMOTE_FS_PASTE_FILES, hostId, items, destDir) as Promise<
+      { ok: true; dests: string[] } | { ok: false; error: string }
+    >,
   readDirectorySsh: (target: string, dir: string, port?: number) =>
     ipcRenderer.invoke(IPC.SSH_FS_READ_DIR, target, dir, port) as Promise<
       { ok: true; listing: RemoteFsListing } | { ok: false; error: string; reason?: RemoteErrorReason }
@@ -3058,6 +3067,11 @@ document.addEventListener('DOMContentLoaded', () => {
   writeSshFile: (target: string, file: string, content: string, port?: number) =>
     ipcRenderer.invoke(IPC.SSH_FS_WRITE_FILE, target, file, content, port) as Promise<
       { ok: true } | { ok: false; error: string }
+    >,
+  /** Upload local source files into a directory on a plain SSH target. */
+  pasteFilesSsh: (target: string, items: { src: string; name?: string }[], destDir: string, port?: number) =>
+    ipcRenderer.invoke(IPC.SSH_FS_PASTE_FILES, target, items, destDir, port) as Promise<
+      { ok: true; dests: string[] } | { ok: false; error: string }
     >,
   startEditWatcher: (target: string, port?: number) =>
     ipcRenderer.invoke(IPC.SSH_EDIT_WATCHER_START, target, port) as Promise<{ ok: true }>,
@@ -3244,6 +3258,8 @@ contextBridge.exposeInMainWorld('clipboardAPI', {
    *  pane needs /mnt/...). Omit it and the host path is returned verbatim. */
   readImage: (ptyId?: string) => ipcRenderer.invoke(IPC.CLIPBOARD_READ_IMAGE, ptyId) as Promise<string | null>,
   hasImage: () => ipcRenderer.invoke(IPC.CLIPBOARD_HAS_IMAGE) as Promise<boolean>,
+  /** Absolute paths of the files/folders copied to the clipboard (file-tree paste). */
+  readFiles: () => ipcRenderer.invoke(IPC.CLIPBOARD_READ_FILES) as Promise<string[]>,
   /** `ssh` when the pane's foreground is a remote session, else null. */
   paneRemoteShell: (ptyId: string) => ipcRenderer.invoke(IPC.CLIPBOARD_PANE_REMOTE_SHELL, ptyId) as Promise<string | null>,
   /** Write text main takes back off after `ttlMs` or on quit, if still there. */

@@ -369,6 +369,8 @@ export const IPC = {
   CLIPBOARD_READ: 'clipboard:read',
   CLIPBOARD_READ_IMAGE: 'clipboard:read-image',
   CLIPBOARD_HAS_IMAGE: 'clipboard:has-image',
+  /** Absolute paths of the files/folders copied to the clipboard (paste into the file tree). */
+  CLIPBOARD_READ_FILES: 'clipboard:read-files',
   /** The remote-session client (`ssh`) in a pane's foreground, or null. */
   CLIPBOARD_PANE_REMOTE_SHELL: 'clipboard:pane-remote-shell',
   /** Write text that main takes back off the clipboard at its expiry or on quit. */
@@ -707,6 +709,8 @@ export const IPC = {
   FS_READ_DIR: 'fs:read-dir',
   FS_READ_FILE: 'fs:read-file',
   FS_WRITE_FILE: 'fs:write-file',
+  /** Copy clipboard-pasted source paths into a directory on this machine. */
+  FS_PASTE_FILES: 'fs:paste-files',
   FS_WATCH: 'fs:watch',
   FS_UNWATCH: 'fs:unwatch',
   FS_CHANGED: 'fs:changed',
@@ -1086,9 +1090,13 @@ export const IPC = {
   // Read one directory of a remote host (/api/fs/read-directory): the file
   // tree follows a remote pane's cwd there. See RemoteHostClient.readDirectory.
   REMOTE_FS_READ_DIR: 'remote:fs:read-dir',
+  /** Upload clipboard-pasted local files to a paired host (its uploads folder). */
+  REMOTE_FS_PASTE_FILES: 'remote:fs:paste-files',
   SSH_FS_READ_DIR: 'ssh:fs:read-dir',
   SSH_FS_READ_FILE: 'ssh:fs:read-file',
   SSH_FS_WRITE_FILE: 'ssh:fs:write-file',
+  /** Upload clipboard-pasted local files into a directory on a plain SSH target. */
+  SSH_FS_PASTE_FILES: 'ssh:fs:paste-files',
   SSH_PREPARE_OSC7: 'ssh:prepare-osc7',
   // Plain-SSH `code <file>` edit requests: a persistent background ssh loop
   // watches ~/.wmux-edit-req on the remote and forwards requests to the
