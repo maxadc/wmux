@@ -3,6 +3,7 @@ import { codexConfigPath, codexHasWmuxServer, codexWmuxLauncher } from '../../..
 import { WSL_RPC_TIMEOUT_MS } from '../../../shared/wsl';
 import { heldReconnectAnswer, promoteOutcome, promoteStartedSession, suspendedReconnectAction } from '../../../shared/suspendedSession';
 import { app, ipcMain, BrowserWindow } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +11,9 @@ import { PTYManager } from '../../pty/PTYManager';
 import { PTYBridge } from '../../pty/PTYBridge';
 import { ShellDetector } from '../../../shared/ShellDetector';
 import { DaemonClient } from '../../DaemonClient';
-import { IPC, ENV_KEYS, isBrainPty } from '../../../shared/constants';
+import { IPC, ENV_KEYS, isBrainPty, getTcpPortPath } from '../../../shared/constants';
+import { withReverseTunnel, isSshLaunchCommand, parseSshPort, parseSshTarget } from '../../../shared/sshLaunch';
+import { sshEnsureOsc7Rc } from '../../remote/sshFs';
 import { DAEMON_RESYNC_RPC_TIMEOUT_MS } from '../../../shared/timeouts';
 import { writePidMap, removePidMapByPtyId } from '../../pty/pidMap';
 import { Utf8ChunkDecoder } from '../../pty/utf8ChunkDecoder';
@@ -390,6 +393,17 @@ function withPoolAccount(options: PtyCreateOptions | undefined, daemon: boolean,
   return decision.wslPlace ? { ...pinned, wslTarget: { distribution: decision.wslPlace.distribution, user: decision.wslPlace.user } } : pinned;
 }
 
+/** The app's live RPC TCP port: PipeServer writes it at listen (and unlinks it
+ *  at stop), so a missing or stale file simply means "no tunnel on this line". */
+function readWmuxTcpPort(): number | undefined {
+  try {
+    const port = parseInt(fs.readFileSync(getTcpPortPath(), 'utf8').trim(), 10);
+    return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function stageCreate(options: PtyCreateOptions | undefined, botWorker: BotWorkerCreate | null, gateway?: WorkerGatewayLaunch, poolPinned = false, place?: LaunchPlace): Promise<{ options: PtyCreateOptions | undefined; launch: ReturnType<typeof guardedLaunchOf> & ReturnType<typeof launchOfCodex> & { conversation?: ReturnType<typeof launchedConversation> } }> {
   // A person's pane opted into the worker fence (paneFence.ts). Never a bot
   // worker's, which has its own; the flag itself goes no further.
@@ -465,7 +479,25 @@ async function stageCreate(options: PtyCreateOptions | undefined, botWorker: Bot
   if (botWorker && process.platform === 'win32' && isCmdShellPath(shellPath) && guarded?.initialCommand && !isPlainCmdLaunchLine(guarded.initialCommand)) {
     throw new Error('PTY_CREATE: a bot\'s worker line for a Command Prompt pane holds characters cmd would read as more than one command');
   }
-  const pinned = withLaunchSessionPin(guarded);
+  let pinned = withLaunchSessionPin(guarded);
+  // The reverse tunnel (sshLaunch.withReverseTunnel): an ssh launch line —
+  // typed now, and re-typed by the daemon from its stored replayCommand after
+  // a restart recovery — carries `-R` back to this app's RPC port, so remote-
+  // side wmux clients (the CLI, an opencode plugin) drive the window with zero
+  // remote service. Fail-open: non-ssh lines, a missing port file, or a
+  // user-less target leave the line as is. The replay block below reads these
+  // very fields, so a tunneled line survives recovery untouched.
+  if (pinned) {
+    const tunnelPort = readWmuxTcpPort();
+    if (pinned.initialCommand !== undefined) {
+      const tuned = withReverseTunnel(pinned.initialCommand, tunnelPort);
+      if (tuned !== pinned.initialCommand) pinned = { ...pinned, initialCommand: tuned };
+    }
+    if (pinned.replayCommand !== undefined) {
+      const tuned = withReverseTunnel(pinned.replayCommand, tunnelPort);
+      if (tuned !== pinned.replayCommand) pinned = { ...pinned, replayCommand: tuned };
+    }
+  }
   // A bot worker's record keeps the conversation its line pinned and the mode
   // that line starts it in (workerReclaim.ts: a resume with no hook-recorded mode).
   const conversation = botWorker && pinned?.initialCommand ? launchedConversation(splitModelEnvMarker(pinned.initialCommand).command) : null;
@@ -1003,11 +1035,24 @@ export function registerPTYHandlers(
     daemonClient.on('session:title', onDaemonTitle);
   }
 
+  // The ssh launch line depends on ~/.wmux-ssh-rc.sh existing when the remote
+  // bash starts. Every spawn path runs through PTY_CREATE (new tab, session
+  // restore, replay), so ensure the rcfile before the shell does: a fresh
+  // device or a wiped remote self-heals instead of booting a bare shell that
+  // never sees .bashrc / the OSC 7 cwd reporter / the edit shims.
+  const ensureSshRcForLaunch = (line: string | undefined): Promise<void> => {
+    if (!isSshLaunchCommand(line)) return Promise.resolve();
+    const target = parseSshTarget(line);
+    if (!target) return Promise.resolve();
+    return sshEnsureOsc7Rc(target, { port: parseSshPort(line), timeoutMs: 5000 }).catch(() => undefined);
+  };
+
   // pty:create
   ipcMain.removeHandler(IPC.PTY_CREATE);
   if (useDaemon && daemonClient) {
     ipcMain.handle(IPC.PTY_CREATE, wrapHandler(IPC.PTY_CREATE, async (_event: Electron.IpcMainInvokeEvent, options?: PtyCreateOptions) => {
       options = await withWslShareCwd(options, getWindow);
+      await ensureSshRcForLaunch(options?.initialCommand);
       if (options?.shell !== undefined && !isAllowedShell(options.shell)) {
         throw new Error(`PTY_CREATE: shell not allowed: ${options.shell}`);
       }
@@ -1516,6 +1561,7 @@ export function registerPTYHandlers(
   } else {
     ipcMain.handle(IPC.PTY_CREATE, wrapHandler(IPC.PTY_CREATE, async (_event: Electron.IpcMainInvokeEvent, options?: PtyCreateOptions) => {
       options = await withWslShareCwd(options, getWindow);
+      await ensureSshRcForLaunch(options?.initialCommand);
       if (options?.shell !== undefined && !isAllowedShell(options.shell)) {
         throw new Error(`PTY_CREATE: shell not allowed: ${options.shell}`);
       }

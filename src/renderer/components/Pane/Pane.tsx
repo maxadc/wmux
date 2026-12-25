@@ -832,7 +832,15 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
     if (sshWatcherPairs.length === 0) return;
     const bridge = (window.electronAPI as any)?.remote;
     if (!bridge?.startEditWatcher) return;
-    for (const p of sshWatcherPairs) void bridge.startEditWatcher(p.target, p.port).catch(() => undefined);
+    const verbs = ['code', ...Object.keys(useStore.getState().sshEditVerbs ?? {})];
+    for (const p of sshWatcherPairs) {
+      // Self-heal the remote rcfile on EVERY mount, not just when a new tab
+      // spawns: a session restored from the daemon's replay (or a pane whose
+      // shell started before the rcfile existed) would otherwise keep running
+      // without OSC 7 / shims until the user opens a fresh tab by hand.
+      void bridge.prepareSshOsc7?.(p.target, p.port, verbs).catch(() => undefined);
+      void bridge.startEditWatcher(p.target, p.port).catch(() => undefined);
+    }
     const off = bridge.onEditRequest?.((req: { target: string; path: string; verb?: string }) => {
       const pair = sshWatcherPairs.find((p) => p.target === req.target);
       if (!pair || !req.path) return;

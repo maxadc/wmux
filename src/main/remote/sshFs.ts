@@ -44,7 +44,11 @@ const OSC7_RC_BASE = [
   'elif [ -r ~/.bash_login ]; then . ~/.bash_login; __wmux_profile_loaded=1',
   'elif [ -r ~/.profile ]; then . ~/.profile; __wmux_profile_loaded=1',
   'fi',
-  'if [ "$__wmux_profile_loaded" = 0 ] && [ -r ~/.bashrc ]; then . ~/.bashrc; fi',
+  // .bashrc unconditionally: the launch line is `bash -i --rcfile <this>`,
+  // i.e. the interactive non-login shape, whose own default rc IS .bashrc.
+  // A login chain that skipped it (a .bash_profile that sources nothing) must
+  // not lose the user's aliases/prompt. Double-sourcing is harmless in practice.
+  'if [ -r ~/.bashrc ]; then . ~/.bashrc; fi',
   'unset __wmux_profile_loaded',
   '__wmux_osc7() { printf "\\033]7;file://%s\\007" "$PWD"; }',
   'export PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }__wmux_osc7"',

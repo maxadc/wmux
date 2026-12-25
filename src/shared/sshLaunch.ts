@@ -88,3 +88,50 @@ export function isSshLaunchCommand(line: string | undefined): boolean {
   if (typeof line !== 'string') return false;
   return /(^|[\\/\s"])ssh(\.exe)?(\s|$)/i.test(line);
 }
+
+/**
+ * The `user@host` an ssh launch line targets, or undefined for a bare
+ * `ssh host` / an ssh-config alias line. Same narrow shape as
+ * withReverseTunnel's: the target sits in front of the remote command.
+ */
+export function parseSshTarget(line: string | undefined): string | undefined {
+  if (typeof line !== 'string') return undefined;
+  const m = /(?:^|\s)([^\s@]+@[^\s]+)(\s+(?:env\s+[A-Za-z0-9_]+=[^\s]+\s+)?bash\s)/i.exec(line);
+  return m ? m[1] : undefined;
+}
+
+/**
+ * The reverse tunnel an ssh launch line carries back to the app:
+ * `-o StreamLocalBindUnlink=yes -R <remote-socket>:127.0.0.1:<tcp-port>`
+ * makes the far sshd bind a unix socket on the remote side that forwards to
+ * this app's RPC TCP listener, so remote-side wmux clients (the CLI, an
+ * opencode plugin) drive the window with zero remote service — the line the
+ * app types IS the line that keeps the socket alive.
+ *
+ * The socket path is the one the remote CLI derives for itself
+ * (constants.getPipeName(): `<remote-home>/.wmux<suffix>.sock`, the suffix
+ * read from the REMOTE env), so it is computed from the target's user: root@
+ * → /root, any other user → /home/<user>. Fail-open everywhere: a non-ssh
+ * line, a missing or out-of-range port, a target without a user (ssh config
+ * decides the home), a line whose options sit after the target, or a line
+ * already carrying -R all leave the line untouched.
+ */
+export function withReverseTunnel(line: string | undefined, port: number | undefined): string | undefined {
+  if (!line || !isSshLaunchCommand(line)) return line;
+  if (typeof port !== 'number' || !Number.isInteger(port) || port <= 0 || port >= 65536) return line;
+  if (/(?:^|\s)-R\s/.test(line)) return line;
+  // The target sits in front of the remote command: `ssh <opts> <target> bash
+  // --rcfile …`, or withSshInitialDir's env-wrapped shape. The narrow shape
+  // mirrors parseSshPort's — a user line that puts options after the target
+  // is left alone.
+  const m = /(?:^|\s)([^\s@]+@[^\s]+)(\s+(?:env\s+[A-Za-z0-9_]+=[^\s]+\s+)?bash\s)/i.exec(line);
+  if (!m) return line;
+  const user = m[1].slice(0, m[1].lastIndexOf('@'));
+  if (!/^[\w.-]+$/.test(user)) return line;
+  const home = user === 'root' ? '/root' : `/home/${user}`;
+  const args = `-o StreamLocalBindUnlink=yes -R ${home}/.wmux.sock:127.0.0.1:${port}`;
+  return line.replace(
+    /(^|[\\/\s"])(ssh(?:\.exe)?)(\s)/i,
+    (_full: string, lead: string, cmd: string, trail: string) => `${lead}${cmd} ${args}${trail}`,
+  );
+}
